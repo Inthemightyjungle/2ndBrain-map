@@ -726,3 +726,18 @@ body.locked .app{visibility:hidden}
 .vn-tip{display:block;margin-top:2px;color:var(--ink)}
 .vn-tip kbd{font-family:var(--font-mono);font-size:11px;border:1px solid var(--line-strong);border-radius:4px;padding:0 4px}
 .vn-map .nd.act circle{fill:#ffd166}
+/* v50: hand control as a pointer: pinch to click and drag, both hands to zoom, fist to go back */
+.gx-panel{width:260px}
+.gx-view .gx-now{position:absolute;left:6px;bottom:6px;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 11px var(--font-body);color:#e8fbff;background:rgba(4,7,13,.72);border:1px solid rgba(56,225,255,.35);border-radius:999px;padding:2px 9px}
+.gx-view .gx-now:empty{display:none}
+.gx-help{gap:4px}
+.gx-help li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:6px;align-items:baseline}
+.gx-help .gx-ic{font-size:12px;text-align:center;white-space:nowrap}
+.gx-sm{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gx-sm .seg button{height:24px;padding:0 8px;font-size:10.5px}
+.gx-cursor{position:absolute;left:0;top:0;z-index:9;pointer-events:none;width:0;height:0;will-change:transform}
+.gx-cursor em{position:absolute;left:20px;top:-8px;font:600 10.5px var(--font-mono);letter-spacing:.04em;color:#e8fbff;white-space:nowrap;text-shadow:0 1px 4px #000}
+.gx-cursor em:empty{display:none}
+.gx-cursor[data-mode="fist"] i{border-color:#ff6b6b;box-shadow:0 0 12px rgba(255,107,107,.6);background:conic-gradient(rgba(255,107,107,.6) calc(var(--p,0) * 360deg), transparent 0)}
+.gx-cursor[data-mode="two"] i{left:-20px;top:-20px;width:40px;height:40px;border-color:#ffc145;box-shadow:0 0 14px rgba(255,193,69,.6);background:transparent}
+@media (max-width:900px){ .gx-panel{width:220px} }

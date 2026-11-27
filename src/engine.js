@@ -1819,7 +1819,7 @@ function showHover(id) {
         n.kind === "note" && n.name && n.name !== n.title ? h("span", { class: "hc-name" }, n.name) : null,
         h("b", null, short(n.kind === "note" ? n.title : n.full || n.title, 70)),
         n.kind === "note" && excerpt(st.notes.get(n.id) || {}, 120) ? h("span", { class: "hc-x" }, excerpt(st.notes.get(n.id), 120)) : null),
-      ths.length ? h("div", { class: "mosaic" }, ths.map((p) => thumbEl(p.code, 60, "th"))) : null);
+      ths.length ? h("div", { class: "mosaic" }, ths.map((p) => thumbEl(p.code, 60, "th"))) : "");   // ("" not null: append() would print "null")
   }
   card.hidden = false;
   placeHover();
@@ -3121,21 +3121,29 @@ function tlKey(e) {
 function tlToggle() { TL.show = !TL.show; store.set("tlShow", TL.show); $("#timeline").hidden = !TL.show; G.wrap.classList.toggle("has-tl", TL.show); syncControls(); tlDraw(); }
 
 /* ---------- gesture control: camera hand tracking (MediaPipe Hands, runs on this device) ----------
-   3D hand control of the node tree:
-   - LEFT hand steers the tree's rotation: turn, tilt or twist your open hand and the tree turns, tilts and twists
-     twice as far (10° of hand = 20° of tree). Close it into a fist to pause, reposition, open to carry on.
-   - BOTH hands from fists to open = 2D Explode view; both from open to fists = back to 3D.
-   - RIGHT hand holds the map like a ball: make a fist to grab it, then turn your fist or move it to rotate the
-     sphere, and let go mid-move to set it spinning. With an open hand, spread or close your thumb and index finger
-     to zoom in or out. */
+   Works like a trackpad in the air:
+   - Move your hand: a pointer follows your palm; hovering a node shows its card (the pointer snaps to nearby nodes).
+   - Pinch (thumb + index) and let go = click: opens what's under the pointer, or clears the selection.
+   - Pinch and move = drag: moves the map in 2D, turns the node tree in 3D (the ground stays level). Let go
+     mid-move and it glides to a stop.
+   - Pinch and hold on a node = open or close its branch (like shaking it).
+   - Pinch with both hands and pull apart / push together = zoom in / out.
+   - Hold a fist = back: leaves focus, closes the card, clears the search, or frames the whole map.
+   - Both fists, then open both hands = 2D Explode view; open both, then fists = back to 3D.
+   Smoothness (Quick / Smooth / Silky) trades a little lag for steadier movement. */
 const MP_VER = "0.4.1675469240";
 // two mirrors of the same package: some networks block one of them
 const MP_BASES = [`https://unpkg.com/@mediapipe/hands@${MP_VER}/`, `https://cdn.jsdelivr.net/npm/@mediapipe/hands@${MP_VER}/`];
-const GX = { on: false, hands: null, stream: null, video: null, busy: false, last: 0, lastSeen: 0, raf: 0, frameT: 0,
-  L: null, R: null, spin: { yaw: 0, pitch: 0, roll: 0 }, engaged: false,
-  TR: { yaw: 0, pitch: 0, roll: 0 }, CR: { yaw: 0, pitch: 0, roll: 0 }, base: null,
-  T: null, Leng: null, pair: { state: "", since: 0, prev: "", prevSince: 0, last: 0 }, arr3: null };
-const GX_GAIN = 2;   // the tree turns twice as far as the hand
+const GX_SMOOTH = {
+  quick: { label: "Quick", min: 2.2, beta: 1.0, tau: 35 },
+  smooth: { label: "Smooth", min: 1.0, beta: 0.45, tau: 80 },
+  silky: { label: "Silky", min: 0.45, beta: 0.22, tau: 150 },
+};
+const GX = { on: false, hands: null, stream: null, video: null, busy: false, last: 0, raf: 0, frameT: 0, session: 0,
+  smooth: "smooth", hand: {}, cur: null, pinch: null, two: null, fist: null, pair: { state: "", since: 0, prev: "", prevSince: 0, last: 0, fired: false },
+  arr3: null, spin: { yaw: 0, pitch: 0, roll: 0 }, panV: { x: 0, y: 0 }, T: null, zc: null,
+  TR: { yaw: 0, pitch: 0, roll: 0 }, CR: { yaw: 0, pitch: 0, roll: 0 }, base: null, engaged: false, easing: false, label: "" };
+try { const sm = store.get("gxSmooth", "smooth"); if (GX_SMOOTH[sm]) GX.smooth = sm; } catch (_) {}
 // One Euro filter: very smooth when still, still responsive on fast moves
 function oneEuro(minCut = 1, beta = 0.5, dCut = 1) {
   let x = null, dx = 0, tPrev = 0;
@@ -3144,72 +3152,83 @@ function oneEuro(minCut = 1, beta = 0.5, dCut = 1) {
     if (x == null) { x = v; tPrev = t; return v; }
     const dt = Math.max(1e-3, (t - tPrev) / 1000); tPrev = t;
     dx += a(dCut, dt) * ((v - x) / dt - dx);
-    x += a(minCut + beta * Math.abs(dx), dt) * (v - x);
+    x += a(minCut + beta * Math.abs(dx) / 400, dt) * (v - x);
     return x;
   };
 }
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-// the hand's pose from its 21 landmarks: orientation (turn, tilt, twist), position, size, shape
-// x and y are scaled to the camera's 4:3 frame so angles come out true; x is mirrored like a selfie view
-function handPose(L, label, score) {
-  const P = L.map((q) => ({ x: (1 - q.x) * 4 / 3, y: q.y, z: -(q.z || 0) * 4 / 3 }));   // z grows toward the camera
-  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }), len = (v) => Math.hypot(v.x, v.y, v.z) || 1e-6;
-  const up = sub(P[9], P[0]), across0 = sub(P[17], P[5]);
-  const across = across0.x < 0 ? { x: -across0.x, y: -across0.y, z: -across0.z } : across0;   // always pointing to screen-right
-  const size = len(up);
-  const ext = (tip, pip) => len(sub(P[tip], P[0])) > len(sub(P[pip], P[0])) * 1.12;
+// what one hand is doing, from its 21 landmarks (x mirrored like a selfie view)
+function handInfo(L, label, score) {
+  const P = L.map((q) => ({ x: 1 - q.x, y: q.y, z: q.z || 0 }));
+  const d = (a, b) => Math.hypot((P[a].x - P[b].x) * 4 / 3, P[a].y - P[b].y);
+  const size = d(0, 9) || 1e-3;
+  const ext = (tip, pip) => d(tip, 0) > d(pip, 0) * 1.12;
   const n = ext(8, 6) + ext(12, 10) + ext(16, 14) + ext(20, 18);
-  return {
-    label, score, size, n,
-    fist: n === 0, open: n >= 3,
-    // twist (roll): the palm's up-direction in the screen plane; turn (yaw) and tilt (pitch): how far its sides / top lean toward the camera
-    roll: Math.atan2(up.x, -up.y),
-    yaw: Math.atan2(across.z, Math.hypot(across.x, across.y)),
-    pitch: Math.atan2(up.z, Math.hypot(up.x, up.y)),
-    pos: { x: (P[0].x + P[5].x + P[9].x + P[17].x) / 4 / (4 / 3), y: (P[0].y + P[5].y + P[9].y + P[17].y) / 4 },
-    aperture: len(sub(P[4], P[8])) / size,
-  };
+  const pinchD = d(4, 8) / size;
+  // the pointer follows the palm (it stays put while the fingers pinch)
+  const px = (P[0].x + P[5].x + P[9].x + P[17].x) / 4, py = (P[0].y + P[5].y + P[9].y + P[17].y) / 4;
+  return { label, score, size, n, pinchD, px, py, fist: n === 0 && pinchD > 0.34, open: n >= 4 && pinchD > 0.45 };
 }
-// which hand is which: MediaPipe's label (unmirrored camera) says "Right" for your left hand; fall back to position
-function sides(res) {
+// MediaPipe labels hands as seen by the (unmirrored) camera: "Right" is your left hand
+function readHands(res) {
   const lms = res.multiHandLandmarks || [], hd = res.multiHandedness || [];
-  const hs = lms.map((L, i) => handPose(L, hd[i] && hd[i].label, hd[i] && hd[i].score != null ? hd[i].score : 1)).filter((h) => h.score >= 0.7);
-  let left = hs.find((h) => h.label === "Right") || null, right = hs.find((h) => h.label === "Left") || null;
-  if (hs.length === 2 && (!left || !right || left === right)) { const s2 = hs.slice().sort((a, b) => a.pos.x - b.pos.x); left = s2[0]; right = s2[1]; }
+  const hs = lms.map((L, i) => ({ ...handInfo(L, hd[i] && hd[i].label, hd[i] && hd[i].score != null ? hd[i].score : 1), L })).filter((x) => x.score >= 0.6);
+  let left = hs.find((x) => x.label === "Right") || null, right = hs.find((x) => x.label === "Left") || null;
+  if (hs.length === 2 && (!left || !right || left === right)) { const s2 = hs.slice().sort((a, b) => a.px - b.px); left = s2[0]; right = s2[1]; }
+  if (hs.length === 1 && !left && !right) right = hs[0];
   return { left, right, count: hs.length };
 }
-function gxHandState() {
-  // light filtering on the raw angles (the camera itself is eased at display rate, so this can stay responsive)
-  const f = () => oneEuro(1.6, 1.4);
-  return { f: { roll: f(), yaw: f(), pitch: f(), x: oneEuro(1.5, 1.5), y: oneEuro(1.5, 1.5), size: oneEuro(0.8, 0.8), ap: oneEuro(1.2, 1.2) }, prev: null, settle: 3, shapeN: 0, lastShape: null, vel: { yaw: 0, pitch: 0, roll: 0 }, mode: "", ang: null };
+// per-hand smoothing state; the pointer comes from the palm, mapped from a comfortable box in the camera's view
+function gxHand(key) {
+  const p = GX_SMOOTH[GX.smooth];
+  return GX.hand[key] || (GX.hand[key] = { fx: oneEuro(p.min, p.beta), fy: oneEuro(p.min, p.beta), x: 0, y: 0, pinching: false, seen: 0 });
 }
-function gxReset(H) { const s = gxHandState(); Object.assign(H, s); }
+function gxScreen(hd, H, now) {
+  const bx = [0.14, 0.86], by = [0.12, 0.8];
+  const ux = clamp((hd.px - bx[0]) / (bx[1] - bx[0]), 0, 1), uy = clamp((hd.py - by[0]) / (by[1] - by[0]), 0, 1);
+  H.x = H.fx(ux * G.W, now); H.y = H.fy(uy * G.H, now);
+  // pinch with hysteresis: closes under 0.30 of the palm's length, opens again over 0.46
+  H.pinching = H.pinching ? hd.pinchD < 0.46 : hd.pinchD < 0.3 && !hd.fist;
+  H.s = clamp((0.6 - hd.pinchD) / 0.32, 0, 1);
+  H.seen = now;
+  return H;
+}
+function gxSetSmooth(k) {
+  if (!GX_SMOOTH[k]) return;
+  GX.smooth = k; store.set("gxSmooth", k); GX.hand = {};
+  document.querySelectorAll("#gx-smooth button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
+}
 function gxUi() {
   if ($("#gx-panel")) return;
+  const tip = (icon, b, t) => h("li", null, h("span", { class: "gx-ic", "aria-hidden": "true" }, icon), h("span", null, h("b", null, b), " ", t));
   const panel = h("div", { class: "gx-panel hud", id: "gx-panel", hidden: "" },
     h("div", { class: "gx-head" }, h("span", { class: "gx-dot", id: "gx-dot" }), h("b", null, "Hand control"), h("button", { type: "button", class: "gx-x", "aria-label": "Turn hand control off", onclick: () => gxStop() }, "✕")),
-    h("div", { class: "gx-view" }, h("video", { id: "gx-video", playsinline: "", muted: "", autoplay: "" }), h("canvas", { id: "gx-skel" })),
+    h("div", { class: "gx-view" }, h("video", { id: "gx-video", playsinline: "", muted: "", autoplay: "" }), h("canvas", { id: "gx-skel" }), h("span", { class: "gx-now", id: "gx-now" }, "")),
     h("p", { class: "gx-status", id: "gx-status" }, "Starting the camera…"),
-    h("div", { class: "gx-hands" },
-      h("div", { class: "gx-hand l" }, h("b", null, "Left hand · steer"), h("span", { id: "gx-l" }, "not seen")),
-      h("div", { class: "gx-hand r" }, h("b", null, "Right hand · ball"), h("span", { id: "gx-r" }, "not seen"))),
     h("ul", { class: "gx-help" },
-      h("li", null, h("b", { class: "c-l" }, "Left hand open"), " turn, tilt or twist your hand and the node tree turns twice as far (10° → 20°); the ground stays level. ", h("b", null, "Fist"), " pauses"),
-      h("li", null, h("b", { class: "c-r" }, "Right fist"), " grab the map like a ball: turn or move your fist to rotate it, let go mid-move to spin it"),
-      h("li", null, h("b", { class: "c-r" }, "Right hand open"), " spread thumb and index apart to zoom in, pinch them together to zoom out"),
-      h("li", null, h("b", null, "Both fists → open"), " 2D Explode view · ", h("b", null, "both open → fists"), " back to 3D")),
+      tip("✋", "Move your hand", "to move the pointer"),
+      tip("🤏", "Pinch & let go", "to click (open a node)"),
+      tip("🤏↔", "Pinch & move", "to drag the map (turn it in 3D)"),
+      tip("🤏⏱", "Pinch & hold on a node", "to open its branch"),
+      tip("🤏🤏", "Pinch both hands, pull apart", "to zoom"),
+      tip("✊", "Hold a fist", "to go back"),
+      tip("✊→🖐", "Both fists, then open both", "for 2D Explode (reverse for 3D)")),
+    h("div", { class: "gx-sm" }, h("span", { class: "mono-lbl" }, "Smoothness"),
+      h("div", { class: "seg small", id: "gx-smooth", role: "group", "aria-label": "Smoothness" },
+        Object.entries(GX_SMOOTH).map(([k, v]) => h("button", { type: "button", "data-k": k, "aria-pressed": String(k === GX.smooth), onclick: () => gxSetSmooth(k) }, v.label)))),
     h("p", { class: "gx-note" }, "Video stays on this device; hand tracking runs in your browser."));
   G.wrap.append(panel);
+  if (!$("#gx-cursor")) G.wrap.append(h("div", { class: "gx-cursor", id: "gx-cursor", hidden: "" }, h("i"), h("em", { id: "gx-cur-lbl" })));
   GX.video = $("#gx-video");
 }
 function gxStatus(t, state) { const s = $("#gx-status"); if (s && s.textContent !== t) s.textContent = t; const d = $("#gx-dot"); if (d) d.dataset.state = state || ""; }
-function gxHandText(id, t) { const e = $(id); if (e && e.textContent !== t) e.textContent = t; }
+function gxNow(t) { GX.label = t; const e = $("#gx-now"); if (e && e.textContent !== t) { e.textContent = t; e.hidden = !t; } }
 // explain why the camera didn't start, and what the viewer can do about it
 function gxWhyBlocked(e) {
   const pol = document.permissionsPolicy || document.featurePolicy;
   const frameBlocks = pol && typeof pol.allowsFeature === "function" && !pol.allowsFeature("camera");
-  if (frameBlocks || (e && e.name === "SecurityError")) return "This page's frame on claude.ai doesn't allow the camera, so it can't be switched on from here. Use the camera copy of the map (ask Claude for it) and open it directly in Chrome or Edge.";
-  if (e && e.name === "NotAllowedError") return "Camera access was refused. Click the camera or lock icon in the address bar, set Camera to Allow, and reload. On a Mac, also check System Settings → Privacy & Security → Camera and switch on your browser (or the Claude app).";
+  if (frameBlocks || (e && e.name === "SecurityError")) return "This page's frame on claude.ai doesn't allow the camera, so it can't be switched on from here. Use the offline copy of the map (ask Claude for it) and open it directly in Chrome or Edge.";
+  if (e && e.name === "NotAllowedError") return "Camera access was refused. Click the camera or lock icon in the address bar, set Camera to Allow, and reload. On a Mac, also check System Settings → Privacy & Security → Camera and switch on your browser.";
   if (e && e.name === "NotFoundError") return "No camera was found on this device.";
   if (e && e.name === "NotReadableError") return "The camera is busy in another app (a video call?). Close it and try again.";
   return "The camera couldn't start in this browser.";
@@ -3218,8 +3237,8 @@ function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.crossOrigin = "anonymous"; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.append(s); });
 }
 function gxBegin() {
-  GX.L = gxHandState(); GX.R = gxHandState(); GX.spin = { yaw: 0, pitch: 0, roll: 0 }; GX.T = null; GX.Leng = null; G.treeAnim = null; gxRebase();
-  if (G.dim !== 3) { setDim(3); toast("Hand control works in 3D, so the map switched to 3D"); }
+  GX.hand = {}; GX.pinch = GX.two = GX.fist = GX.cur = null; GX.spin = { yaw: 0, pitch: 0, roll: 0 }; GX.panV = { x: 0, y: 0 };
+  GX.T = null; G.treeAnim = null; gxRebase();
   GX.raf = requestAnimationFrame(gxFrame);
 }
 async function gxStart() {
@@ -3247,7 +3266,7 @@ async function gxStart() {
     try {
       if (!window.Hands) await loadScript(base + "hands.js");
       GX.hands = new window.Hands({ locateFile: (f) => base + f });
-      GX.hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.65, minTrackingConfidence: 0.6, selfieMode: false });
+      GX.hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6, selfieMode: false });
       GX.hands.onResults(gxResults);
       if (GX.hands.initialize) await Promise.race([GX.hands.initialize(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 25000))]);
       if (stale()) { try { GX.hands && GX.hands.close && GX.hands.close(); } catch (_) {} GX.hands = null; return; }
@@ -3262,7 +3281,7 @@ async function gxStart() {
     gxStatus("Hand tracking couldn't load: both unpkg.com and cdn.jsdelivr.net look blocked on this network. Try another network (e.g. a phone hotspot).", "err");
     gxStop(true); return;
   }
-  gxStatus("Raise your hands to the camera", "ok");
+  gxStatus("Raise a hand to the camera", "ok");
   gxBegin();
   requestAnimationFrame(gxLoop);
 }
@@ -3277,35 +3296,34 @@ async function gxLoop(ts) {
 }
 function gxStop(keepMsg) {
   GX.on = false; GX.engaged = false; GX.base = null; GX.session = (GX.session || 0) + 1;
+  GX.pinch = GX.two = GX.fist = null;
   resetTree(900);   // stand the tree back up when hand control ends
   if (GX.stream) { GX.stream.getTracks().forEach((t) => t.stop()); GX.stream = null; }
   if (GX.hands && GX.hands.close) { try { GX.hands.close(); } catch (_) {} }
   GX.hands = null;
   cancelAnimationFrame(GX.raf);
+  const c = $("#gx-cursor"); if (c) c.hidden = true;
   if (!keepMsg && $("#gx-panel")) $("#gx-panel").hidden = true;
   syncGestureBtn(); kick();
 }
 function gxToggle() { if (GX.on) gxStop(); else gxStart(); }
 function syncGestureBtn() { const b = $("#o-gesture"); if (b) b.setAttribute("aria-pressed", String(GX.on)); }
-function drawSkeleton(res, S) {
+function drawSkeleton(R) {
   const cv = $("#gx-skel"); if (!cv) return;
   const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
   if (cv.width !== W) { cv.width = W; cv.height = H; }
   const g = cv.getContext("2d"); g.clearRect(0, 0, W, H);
   const B = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
-  const lms = res.multiHandLandmarks || [], hd = res.multiHandedness || [];
-  lms.forEach((L, i) => {
-    const isLeft = S.left && S.left.label === (hd[i] && hd[i].label) && (!S.right || S.right.label !== S.left.label) ? true : S.left && Math.abs(S.left.pos.x - (1 - (L[0].x + L[5].x + L[9].x + L[17].x) / 4)) < 1e-6;
-    g.strokeStyle = isLeft ? "rgba(56,225,255,.95)" : "rgba(255,92,138,.95)"; g.lineWidth = 2;
+  for (const hd of [R.left, R.right]) {
+    if (!hd) continue;
+    const L = hd.L, main = hd === GX.mainHand;
+    g.strokeStyle = main ? "rgba(56,225,255,.95)" : "rgba(255,92,138,.9)"; g.lineWidth = 2;
     g.beginPath(); for (const [a, b] of B) { g.moveTo((1 - L[a].x) * W, L[a].y * H); g.lineTo((1 - L[b].x) * W, L[b].y * H); } g.stroke();
-    g.font = "600 10px ui-monospace,monospace"; g.fillStyle = g.strokeStyle; g.fillText(isLeft ? "L · steer" : "R · ball", (1 - L[0].x) * W + 6, L[0].y * H + 4);
-  });
+    if (hd.pinchD < 0.46) { g.fillStyle = "#e8fbff"; g.beginPath(); g.arc((1 - (L[4].x + L[8].x) / 2) * W, (L[4].y + L[8].y) / 2 * H, 4, 0, Math.PI * 2); g.fill(); }
+  }
 }
-// the hands set a target orientation / zoom; the camera glides to it at display rate (smooth even though tracking
-// arrives at ~30 fps), and a released ball keeps spinning and slows down
-// the hands turn the node tree (not the camera, so the ground stays the ground). Turns are measured in screen
-// terms — left/right about the screen's vertical, toward/away about its horizontal, twist about the view axis — as
-// an offset (GX.CR, eased toward the target GX.TR) on top of the tree's orientation when the gesture began
+// the tree's orientation in 3D: the hands set a target (GX.TR) on top of the orientation when hand control started;
+// the shown orientation (GX.CR) eases toward it every display frame
 function gxSyncTarget() { GX.T = { k: G.cam.k }; }
 function gxRebase() {
   if (GX.base) gxApply(GX.TR);
@@ -3317,142 +3335,203 @@ function gxApply(E) {
   const V = M3.mul(M3.rz(E.roll), M3.mul(M3.rx(E.pitch), M3.ry(E.yaw)));
   setTreeM(M3.mul(M3.T(B.C), M3.mul(V, M3.mul(B.C, B.M0))));
 }
+function gxTurn(dy, dp) {
+  if (G.dim !== 3) return;
+  GX.TR.yaw += dy; GX.TR.pitch = clamp(GX.TR.pitch + dp, -1.3, 1.3);
+  GX.easing = true; kick();
+}
+// display-rate loop: glide the pointer, the tree, the zoom and any coasting toward their targets
 function gxFrame(ts) {
   if (!GX.on) return;
   const dt = GX.frameT ? Math.min(50, ts - GX.frameT) : 16; GX.frameT = ts;
+  const tau = GX_SMOOTH[GX.smooth].tau, e = 1 - Math.exp(-dt / tau);
   if (!GX.T) gxSyncTarget();
-  const s = GX.spin, speed = Math.abs(s.yaw) + Math.abs(s.pitch) + Math.abs(s.roll);
-  if (speed > 0.002) {
-    gxTurn(s.yaw * dt / 1000, s.pitch * dt / 1000, s.roll * dt / 1000);
-    const k = Math.exp(-dt / 1100); s.yaw *= k; s.pitch *= k; s.roll *= k;
+  // pointer
+  const C = GX.cur, el = $("#gx-cursor");
+  if (C && el) {
+    C.rx = C.rx == null ? C.x : C.rx + (C.x - C.rx) * e; C.ry = C.ry == null ? C.y : C.ry + (C.y - C.ry) * e;
+    el.style.transform = `translate(${C.rx.toFixed(1)}px,${C.ry.toFixed(1)}px)`;
+    el.hidden = performance.now() - C.seen > 400;
   }
-  const c = G.cam, T = GX.T, A = GX.CR, Z = GX.TR;
-  if (GX.engaged || speed > 0.002 || GX.easing) {
-    const e = 1 - Math.exp(-dt / 75);   // ~75 ms time constant: smooth, but no rubbery lag
-    const dy = Z.yaw - A.yaw, dp = Z.pitch - A.pitch, dr = Z.roll - A.roll, dk = Math.log(T.k / c.k);
-    if (G.dim === 3) { A.yaw += dy * e; A.pitch += dp * e; A.roll += dr * e; gxApply(A); }
-    if (Math.abs(dk) > 1e-4) zoomBy(Math.exp(dk * e));
+  // coasting after a released drag
+  const s = GX.spin, sp = Math.abs(s.yaw) + Math.abs(s.pitch);
+  if (sp > 0.003) { gxTurn(s.yaw * dt / 1000, s.pitch * dt / 1000); const k = Math.exp(-dt / 650); s.yaw *= k; s.pitch *= k; }
+  const v = GX.panV;
+  if (Math.abs(v.x) + Math.abs(v.y) > 4) { G.cam.tx += v.x * dt / 1000; G.cam.ty += v.y * dt / 1000; G.camAnim = null; const k = Math.exp(-dt / 380); v.x *= k; v.y *= k; kick(); }
+  // tree orientation and zoom ease toward their targets
+  const A = GX.CR, Z = GX.TR, c = G.cam, T = GX.T;
+  const dy = Z.yaw - A.yaw, dp = Z.pitch - A.pitch, dk = Math.log(T.k / c.k);
+  if (GX.engaged || GX.easing || sp > 0.003) {
+    if (G.dim === 3 && (Math.abs(dy) + Math.abs(dp) > 1e-5)) { A.yaw += dy * e; A.pitch += dp * e; gxApply(A); }
+    if (Math.abs(dk) > 1e-4) { const zc = GX.zc || { x: G.W / 2, y: G.H / 2 }; zoomBy(Math.exp(dk * e), zc.x, zc.y); }
     kick();
-    GX.easing = Math.abs(dy) + Math.abs(dp) + Math.abs(dr) + Math.abs(dk) > 0.0015;
+    GX.easing = Math.abs(dy) + Math.abs(dp) + Math.abs(dk) > 0.0015;
   } else {
-    gxSyncTarget();   // the mouse and the rest of the app stay in charge when the hands aren't moving the map
-    // if the camera was orbited with the mouse in the meantime, measure the next turn from the new view
-    const C = M3.cam(), B = GX.base;
-    if (!B || C.some((v, i) => Math.abs(v - B.C[i]) > 1e-4)) gxRebase();
+    gxSyncTarget();   // the mouse stays in charge when the hands aren't moving the map
+    const Cm = M3.cam(), B = GX.base;
+    if (!B || Cm.some((x, i) => Math.abs(x - B.C[i]) > 1e-4)) gxRebase();
   }
   GX.raf = requestAnimationFrame(gxFrame);
 }
-// turn the tree's target (and keep the left hand's anchor in step, so both hands and the spin add up)
-function gxTurn(dy, dp, dr) {
-  if (G.dim !== 3) return;
-  const T = GX.TR;
-  T.yaw += dy; T.pitch += dp; T.roll += dr;
-  if (GX.Leng) { GX.Leng.c0.yaw += dy; GX.Leng.c0.pitch += dp; GX.Leng.c0.roll += dr; }
-  GX.easing = true; kick();
+// the node under the pointer, snapping to the nearest one within reach
+function gxPick(x, y) {
+  const n = hitTest(x, y);
+  if (n) return n;
+  let best = null, bd = 34;
+  for (const m of G.nodes) {
+    const p = m._p; if (!p || (m._c || 0) > 0.5 || m._hid || m._tl) continue;
+    if (G.pulled && !inPulledGroup(m.id)) continue;
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bd) { bd = d; best = m; }
+  }
+  return best;
 }
-// filtered pose deltas for one hand since its last frame (null on its first frames back)
-function gxDeltas(H, pose, now) {
-  const f = H.f, cur = { roll: f.roll(pose.roll, now), yaw: f.yaw(pose.yaw, now), pitch: f.pitch(pose.pitch, now), x: f.x(pose.pos.x, now), y: f.y(pose.pos.y, now), size: f.size(pose.size, now), ap: f.ap(pose.aperture, now) };
-  H.ang = { roll: cur.roll, yaw: cur.yaw, pitch: cur.pitch };
-  const shape = pose.fist ? "fist" : pose.open ? "open" : "other";
-  H.shapeN = shape === H.lastShape ? H.shapeN + 1 : 0; H.lastShape = shape;
-  if (H.settle > 0) { H.settle--; H.prev = { ...cur }; return null; }
-  const p = H.prev; if (!p) { H.prev = { ...cur }; return null; }
-  // dead-zones keep a resting hand still, but tiny movements are held back and add up rather than lost,
-  // so a slow, deliberate turn still comes through 1:1
-  const gate = (key, e, ang) => { const d = ang ? wrapA(cur[key] - p[key]) : cur[key] - p[key]; if (Math.abs(d) < e) return 0; p[key] = cur[key]; return d; };
-  const out = { roll: gate("roll", 0.005, true), yaw: gate("yaw", 0.007, true), pitch: gate("pitch", 0.007, true), x: gate("x", 0.0015), y: gate("y", 0.0015),
-    zoom: cur.size / p.size, ap: cur.ap / Math.max(0.05, p.ap), apNow: cur.ap, shape, stable: H.shapeN >= 4 };
-  p.size = cur.size; p.ap = cur.ap;
-  return out;
+function gxHover(n, x, y) {
+  G.mouse = { x, y };
+  const id = n ? n.id : null;
+  if (id !== G.hover) { G.hover = id; scheduleHover(id); kick(); } else if (id) placeHover();
+}
+function gxCursor(mode, p, label) {
+  const el = $("#gx-cursor"); if (!el) return;
+  if (el.dataset.mode !== mode) el.dataset.mode = mode;
+  el.style.setProperty("--p", String(clamp(p || 0, 0, 1)));
+  const l = $("#gx-cur-lbl"); if (l && l.textContent !== (label || "")) l.textContent = label || "";
+}
+// one hand made a fist and held it: go back one step
+function gxBack() {
+  if (G.pulled) { releasePull(); toast("✊ Back: left the focus"); }
+  else if ($("#preview") && !$("#preview").hidden) { hidePreview(); select(null); toast("✊ Back: closed the card"); }
+  else if (G.relate) { clearRelate(); toast("✊ Back: cleared the search"); }
+  else { fitCamera(false); toast("✊ Framed the whole map"); }
 }
 // one frame of tracking
 function gxResults(res) {
-  if (!GX.on || !GX.L) return;
+  if (!GX.on) return;
   const now = performance.now();
-  const S = sides(res);
-  drawSkeleton(res, S);
-  if (!S.left) { gxReset(GX.L); gxHandText("#gx-l", "not seen"); }
-  if (!S.right) { if (GX.R.mode === "grab") gxRelease(); gxReset(GX.R); gxHandText("#gx-r", "not seen"); }
-  if (!S.count) { GX.engaged = false; gxStatus("Raise your hands to the camera", "ok"); return; }
-  GX.lastSeen = now;
-  let active = false;
-  // ---- both hands: fists → open = 2D Explode view, open → fists = back to 3D
-  gxPair(S, now);
-  // ---- left hand: open hand steers the tree's rotation (twice the hand's angle); fist = pause
-  if (S.left) {
-    const d = gxDeltas(GX.L, S.left, now);
-    if (d && d.shape === "open" && d.stable !== false && G.dim === 3) {
-      const a = GX.L.ang;
-      if (!GX.Leng) GX.Leng = { h0: { ...a }, c0: { ...GX.TR } };
-      const E = GX.Leng;
-      // absolute: the tree's orientation = where it was when you opened your hand + 2 × how far the hand has turned since
-      GX.TR.yaw = E.c0.yaw - GX_GAIN * wrapA(a.yaw - E.h0.yaw);
-      GX.TR.pitch = E.c0.pitch + GX_GAIN * wrapA(a.pitch - E.h0.pitch);
-      GX.TR.roll = E.c0.roll + GX_GAIN * wrapA(a.roll - E.h0.roll);
-      GX.easing = true; active = true;
-      gxHandText("#gx-l", "steering (×2)");
-    } else {
-      GX.Leng = null;
-      gxHandText("#gx-l", G.dim !== 3 ? "2D view: make two fists from open hands to go back to 3D" : d && d.shape === "fist" ? "paused (fist)" : "open your hand to steer");
+  const R = readHands(res);
+  // the pointer hand: your right hand if it's up, otherwise whichever hand is seen
+  const main = R.right || R.left, other = main === R.right ? R.left : R.right;
+  GX.mainHand = main;
+  drawSkeleton(R);
+  if (!main) {
+    if (GX.pinch) gxEndPinch(now, true);
+    GX.two = null; GX.fist = null; GX.engaged = false;
+    gxStatus("Raise a hand to the camera", "ok"); gxNow("");
+    return;
+  }
+  gxPair(R, now);
+  const H = gxScreen(main, gxHand(main === R.right ? "R" : "L"), now);
+  const H2 = other ? gxScreen(other, gxHand(main === R.right ? "L" : "R"), now) : null;
+  GX.cur = Object.assign(GX.cur || {}, { x: H.x, y: H.y, seen: now });
+  // ---- two hands pinching: zoom (and pan in 2D) around the point between them
+  if (H2 && H.pinching && H2.pinching) {
+    if (GX.pinch) { GX.pinch = null; }
+    const mx = (H.x + H2.x) / 2, my = (H.y + H2.y) / 2, d = Math.max(40, Math.hypot(H.x - H2.x, H.y - H2.y));
+    if (!GX.two) GX.two = { d0: d, k0: G.cam.k, mx, my, n: 0 };
+    const T2 = GX.two;
+    // settle the starting spread over the first few frames (the second hand's pointer is still catching up)
+    if (T2.n++ < 4) { T2.d0 = d; T2.k0 = G.cam.k; }
+    if (!GX.T) gxSyncTarget();
+    GX.T.k = clamp(T2.k0 * Math.pow(d / T2.d0, 1.25), 0.04, G.dim === 3 ? 5 : 8);
+    GX.zc = { x: mx, y: my };
+    if (G.dim === 2) { G.cam.tx += mx - T2.mx; G.cam.ty += my - T2.my; }
+    T2.mx = mx; T2.my = my;
+    GX.easing = true; GX.engaged = true;
+    gxCursor("two", 0, "zoom"); gxNow("🤏🤏 Zooming"); gxStatus("Zooming", "ok");
+    return;
+  }
+  GX.two = null;
+  // ---- fist held: back
+  const bothFists = other && main.fist && other.fist;
+  if (main.fist && !bothFists && !GX.pinch) {
+    const F = GX.fist || (GX.fist = { t0: now, fired: false });
+    const p = (now - F.t0) / 650;
+    if (!F.fired && p >= 1) { F.fired = true; gxBack(); }
+    gxCursor("fist", F.fired ? 1 : p, F.fired ? "" : "back"); gxNow(F.fired ? "✊ Back" : "✊ Hold for back…"); gxStatus("Fist", "ok");
+    gxHover(null, H.x, H.y);
+    GX.engaged = false;
+    return;
+  }
+  GX.fist = null;
+  // ---- pinch: click, drag, or hold
+  if (H.pinching) {
+    if (!GX.pinch) {
+      const n = gxPick(H.x, H.y);
+      GX.pinch = { t0: now, x0: H.x, y0: H.y, lx: H.x, ly: H.y, node: n, moved: false, held: false, hist: [] };
+      GX.spin = { yaw: 0, pitch: 0, roll: 0 }; GX.panV = { x: 0, y: 0 };
+      hideHover();
     }
-  } else GX.Leng = null;
-  // ---- right hand: a ball in your hand. Fist = grab and turn (let go mid-move to spin); open = finger pinch zoom
-  if (S.right) {
-    const H = GX.R, d = gxDeltas(H, S.right, now);
-    if (d) {
-      if (d.shape === "fist") {
-        if (H.mode !== "grab") { H.mode = "grab"; GX.spin = { yaw: 0, pitch: 0, roll: 0 }; H.vel = { yaw: 0, pitch: 0, roll: 0 }; }
-        // turning the fist turns the ball; moving it rolls the ball like a trackball under your palm
-        const dy = -d.yaw * 1.2 + d.x * Math.PI * 1.4, dp = d.pitch * 1.2 - d.y * Math.PI * 1.1, dr = d.roll * 1.2;
-        gxTurn(dy, dp, dr); GX.easing = true;
-        const dtS = 1 / 30, a = 0.35;
-        H.vel = { yaw: H.vel.yaw * (1 - a) + (dy / dtS) * a, pitch: H.vel.pitch * (1 - a) + (dp / dtS) * a, roll: H.vel.roll * (1 - a) + (dr / dtS) * a };
-        active = true;
-        gxHandText("#gx-r", "holding the ball: turn or move to rotate, open to let go");
-      } else {
-        if (H.mode === "grab") gxRelease();
-        H.mode = "zoom";
-        // thumb–index spread: apart = zoom in, together = zoom out (only once the hand shape has settled)
-        if (d.stable && d.apNow > 0.22) {
-          const z = Math.pow(d.ap, 1.3);
-          if (Math.abs(Math.log(z)) > 0.012) { if (!GX.T) gxSyncTarget(); GX.T.k = clamp(GX.T.k * clamp(z, 0.9, 1.1), 0.04, G.dim === 3 ? 5 : 8); GX.easing = true; active = true; }
-        }
-        gxHandText("#gx-r", "spread thumb and index to zoom · fist to grab");
+    const P = GX.pinch, dx = H.x - P.lx, dy = H.y - P.ly;
+    P.lx = H.x; P.ly = H.y;
+    if (!P.moved && Math.hypot(H.x - P.x0, H.y - P.y0) > 22) P.moved = true;
+    if (P.moved) {
+      if (G.dim === 3) gxTurn(dx * 0.0075, dy * 0.0075);
+      else { G.cam.tx += dx; G.cam.ty += dy; G.camAnim = null; kick(); }
+      P.hist.push({ t: now, x: H.x, y: H.y }); P.hist = P.hist.filter((q) => now - q.t < 160);
+      GX.engaged = true;
+      gxCursor("pinch", 1, ""); gxNow(G.dim === 3 ? "🤏 Turning" : "🤏 Moving the map"); gxStatus("Dragging", "ok");
+    } else {
+      const hp = (now - P.t0) / 750;
+      if (P.node && P.node.kind !== "post" && P.node.kind !== "core" && !P.held && hp >= 1) {
+        P.held = true; pulse(P.node.id); togglePull(P.node.id); gxNow("🤏 Opened the branch");
+      }
+      gxCursor("pinch", P.node && P.node.kind !== "post" && P.node.kind !== "core" ? clamp(hp, 0, 1) : 0, P.node && !P.held && hp > 0.35 ? "hold to open branch" : "");
+      if (!P.held) gxNow("🤏 Pinch");
+    }
+    return;
+  }
+  if (GX.pinch) gxEndPinch(now, false);
+  // ---- pointing: hover what's under the pointer
+  const n = gxPick(H.x, H.y);
+  gxHover(n, H.x, H.y);
+  gxCursor(n ? "snap" : "", 0, "");
+  if (n) { const p = n._p; if (p) { GX.cur.x = H.x + (p.x - H.x) * 0.35; GX.cur.y = H.y + (p.y - H.y) * 0.35; } }
+  GX.engaged = false;
+  gxNow(n ? "✋ " + short(n.title || n.name || "", 28) : "✋ Pointer");
+  gxStatus("Tracking", "ok");
+}
+// a pinch ended: a short, still pinch is a click; a moving one coasts on
+function gxEndPinch(now, lost) {
+  const P = GX.pinch; GX.pinch = null;
+  if (!P || lost) return;
+  if (P.moved) {
+    const h0 = P.hist[0], h1 = P.hist[P.hist.length - 1];
+    if (h0 && h1 && h1.t - h0.t > 30) {
+      const vx = (h1.x - h0.x) / ((h1.t - h0.t) / 1000), vy = (h1.y - h0.y) / ((h1.t - h0.t) / 1000);
+      if (Math.hypot(vx, vy) > 250) {
+        if (G.dim === 3) GX.spin = { yaw: clamp(vx * 0.0075 * 0.6, -3, 3), pitch: clamp(vy * 0.0075 * 0.6, -2, 2), roll: 0 };
+        else GX.panV = { x: clamp(vx * 0.6, -2500, 2500), y: clamp(vy * 0.6, -2500, 2500) };
       }
     }
+    return;
   }
-  GX.engaged = active || !!GX.Leng || GX.R.mode === "grab";
-  gxStatus(active ? "Moving the map" : "Tracking", "ok");
+  if (P.held || now - P.t0 > 900) return;
+  const n = P.node;
+  if (n) { if (n.kind === "note") select(n.id); else showPreview(n.id); pulse(n.id); gxNow("🤏 Opened " + short(n.title || n.name || "", 24)); }
+  else { select(null); gxNow("🤏 Cleared"); }
+  updateStatus(); kick();
 }
 // both hands together: fists → open switches to the 2D Explode view, open → fists goes back to 3D
-function gxPair(S, now) {
-  const both = S.left && S.right;
-  const st = !both ? "" : S.left.fist && S.right.fist ? "fists" : S.left.open && S.right.open ? "open" : "mixed";
+function gxPair(R, now) {
+  const both = R.left && R.right;
+  const st2 = !both ? "" : R.left.fist && R.right.fist ? "fists" : R.left.open && R.right.open ? "open" : "mixed";
   const P = GX.pair;
-  if (st !== P.state) { P.prev = P.state; P.prevSince = P.since; P.state = st; P.since = now; P.fired = false; }
-  // the new state has to hold for a moment, and the old one has to have been held before (not a flicker)
-  const held = now - P.since > 180, before = P.since - P.prevSince > 300, recent = now - P.last > 1500;
+  if (st2 !== P.state) { P.prev = P.state; P.prevSince = P.since; P.state = st2; P.since = now; P.fired = false; }
+  const held = now - P.since > 200, before = P.since - P.prevSince > 300, recent = now - P.last > 1500;
   if (!held || !before || !recent || P.fired) return;
-  const in3 = G.dim === 3 && G.arrange !== "explode";
-  if (P.prev === "fists" && st === "open" && (G.dim !== 2 || G.arrange !== "explode")) {
+  if (P.prev === "fists" && st2 === "open" && (G.dim !== 2 || G.arrange !== "explode")) {
     P.fired = true; P.last = now;
     GX.arr3 = G.arrange; GX.spin = { yaw: 0, pitch: 0, roll: 0 };
     if (G.dim !== 2) setDim(2);
     if (G.arrange !== "explode") setArrange("explode");
     toast("✊✊ → 🖐🖐  2D Explode view");
-  } else if (P.prev === "open" && st === "fists" && !in3) {
+  } else if (P.prev === "open" && st2 === "fists" && !(G.dim === 3 && G.arrange !== "explode")) {
     P.fired = true; P.last = now;
     if (G.arrange === "explode" && GX.arr3 && GX.arr3 !== "explode") setArrange(GX.arr3);
     if (G.dim !== 3) setDim(3);
-    GX.T = null; GX.Leng = null; gxRebase();
+    GX.T = null; gxRebase();
     toast("🖐🖐 → ✊✊  back to 3D");
   }
-}
-function gxRelease() {
-  const H = GX.R; H.mode = "";
-  const v = H.vel, sp = Math.abs(v.yaw) + Math.abs(v.pitch) + Math.abs(v.roll);
-  if (sp > 0.9) { GX.spin = { yaw: clamp(v.yaw * 0.7, -3, 3), pitch: clamp(v.pitch * 0.7, -3, 3), roll: clamp(v.roll * 0.7, -3, 3) }; gxHandText("#gx-r", "spinning · grab again to stop"); }
 }
 
 /* ---------- add / remove nodes from the map ---------- */
