@@ -229,6 +229,7 @@ function relaxCircles(list, iters) {
     }
   }
 }
+const GRP_PULL = 0.5;   // how far in the main topics sit (1 = the old, wider layout)
 function computeAnchors() {
   const m = new Map();
   const catW = new Map();
@@ -268,6 +269,8 @@ function computeAnchors() {
       for (const a of gs) if (!a.fixed) { a.x -= cx; a.y -= cy; a.z -= cz; }
     }
     relaxCircles(gs, 40);
+    // main topics sit about as far from Capability Development as their sub-topics sit from them
+    for (const a of gs) if (!a.fixed) { a.x *= GRP_PULL; a.y *= GRP_PULL; a.z *= GRP_PULL; }
     for (const a of gs) if (a.g !== "_core") m.set("grp:" + a.g, { x: a.x, y: a.y, z: a.z, r: a.r });
     // the Inspirations hub sits between the core and its groups
     const ra = gs.filter((a) => REALM_SET.has(a.g));
@@ -287,9 +290,13 @@ function computeAnchors() {
   gs.push({ g: "_core", r: 95, x: 0, y: 0, z: 0, fixed: true });
   if (rKeys.length) gs.push({ g: "_realm", r: 70, ...RC, fixed: true });
   relaxCircles(gs, 80);
+  // main topics sit about as far from Capability Development as their sub-topics sit from them
+  for (const a of gs) { a.x *= GRP_PULL; a.y *= GRP_PULL; a.z *= GRP_PULL; }
+  RC.x *= GRP_PULL; RC.y *= GRP_PULL; RC.z *= GRP_PULL;
   for (const a of gs) if (a.g !== "_core" && a.g !== "_realm") m.set("grp:" + a.g, { x: a.x, y: a.y, z: a.z, r: a.r });
   if (rKeys.length) m.set(REALM_ID, { ...RC, r: 90 });
   }
+  const allCats = [];
   for (const a of gs) {
     if (a.g === "_core" || a.g === "_realm") continue;
     const cs = groups.get(a.g).sort((x, y) => catW.get(y) - catW.get(x));
@@ -304,16 +311,23 @@ function computeAnchors() {
         // spread categories over the outward-facing half of a sphere around the group
         let cx = Math.cos(phi) * rr, cy = yy, cz = Math.sin(phi) * rr;
         const dot = cx * ux + cy * uy + cz * uz;
-        if (dot < -0.2) { cx -= 1.4 * dot * ux; cy -= 1.4 * dot * uy; cz -= 1.4 * dot * uz; }
+        if (dot < 0.25) { const k = 0.25 - dot; cx += 1.6 * k * ux; cy += 1.6 * k * uy; cz += 1.6 * k * uz; }
         const cl = Math.hypot(cx, cy, cz) || 1;
         return { ck, r: Rc(ck), x: a.x + (cx / cl) * ring, y: a.y + (cy / cl) * ring, z: a.z + (cz / cl) * ring };
       }
-      const ang = Math.atan2(uy, ux) + (i / cs.length) * Math.PI * 2;
+      const K = cs.length, span = Math.min(Math.PI * 1.35, 0.75 * K);
+      const ang = Math.atan2(uy, ux) + (i - (K - 1) / 2) * (span / Math.max(1, K - 1));
       return { ck, r: Rc(ck), x: a.x + Math.cos(ang) * ring, y: a.y + Math.sin(ang) * ring, z: 0 };
     });
     relaxCircles(list, 60);
-    for (const c of list) m.set("cat:" + c.ck, { x: c.x, y: c.y, z: c.z, r: c.r });
+    allCats.push(...list);
   }
+  // groups now sit closer in, so settle every sub-topic against the core, the hubs and every other sub-topic
+  const fixedC = [{ r: D3 ? 110 : 95, x: 0, y: 0, z: 0, fixed: true }];
+  if (m.has(REALM_ID)) { const h = m.get(REALM_ID); fixedC.push({ r: 70, x: h.x, y: h.y, z: h.z, fixed: true }); }
+  for (const a of gs) if (a.g !== "_core" && a.g !== "_realm") fixedC.push({ r: 46, x: a.x, y: a.y, z: a.z, fixed: true });
+  relaxCircles([...fixedC, ...allCats], 80);
+  for (const c of allCats) m.set("cat:" + c.ck, { x: c.x, y: c.y, z: c.z, r: c.r });
   return m;
 }
 
@@ -469,8 +483,8 @@ function tick() {
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
     let target, k = 0.035;
     const sp3 = D3 ? 1.45 : 1;
-    if (q.kind === "realm") { target = (D3 ? 260 : 190) * sp3; k = 0.03; }
-    else if (q.kind === "group") { target = (p.kind === "realm" ? (D3 ? 330 : 260) : 330) * sp3; k = 0.02; }
+    if (q.kind === "realm") { target = (D3 ? 260 : 190) * sp3 * GRP_PULL; k = 0.03; }
+    else if (q.kind === "group") { target = (p.kind === "realm" ? (D3 ? 330 : 260) : 330) * sp3 * GRP_PULL; k = 0.02; }
     else if (q.kind === "cat") { target = 170 * sp3; k = 0.025; }
     else if (p.kind === "cat") target = (60 + q.rr) * (D3 ? 1.35 : 1);
     else { target = (p.r + q.rr + 34) * (D3 ? 1.25 : 1); k = 0.05; }
@@ -4134,7 +4148,7 @@ function initGraph() {
   G.cv = $("#graph"); G.ctx = G.cv.getContext("2d"); G.wrap = $("#wrap");
   G.bgCv = h("canvas", { id: "graph-bg", "aria-hidden": "true" }); G.cv.before(G.bgCv); G.bgCtx = G.bgCv.getContext("2d");
   G.focusBar = h("div", { class: "focusbar hud", id: "focusbar", hidden: "" }); G.wrap.append(G.focusBar);
-  if (location.hostname === "localhost") window.__sb = { G, relate, st, select: (id) => select(id), showPreview: (id) => showPreview(id), togglePull: (id) => togglePull(id), releasePull: () => releasePull(), HX, histGo: (d) => histGo(d), kick: () => kick(), gx: { feed: (r) => gxResults(r), GX, start: () => { gxUi(); GX.on = true; gxBegin(); } } };
+  if (location.hostname === "localhost") window.__sb = { G, relate, st, select: (id) => select(id), showPreview: (id) => showPreview(id), togglePull: (id) => togglePull(id), releasePull: () => releasePull(), HX, histGo: (d) => histGo(d), kick: () => kick(), setDim: (d) => setDim(d), gx: { feed: (r) => gxResults(r), GX, start: () => { gxUi(); GX.on = true; gxBegin(); } } };
   readColors();
   resizeGraph();
   loadThumbs();
