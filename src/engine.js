@@ -119,12 +119,15 @@ const srcLabel = (u) => (/instagram\.com/.test(u) ? "Instagram" : hostOf(u));
 function loadThumbs() {
   // the offline camera copy carries its thumbnails inline
   if (window.__THUMBS) { const j = window.__THUMBS; G.thumbs = j; G.sheetImgs = j.sheets.map((src) => { const im = new Image(); im.src = src; im.onload = kick; return im; }); return; }
-  fetch("thumbs/thumbs.json").then((r) => (r.ok ? r.json() : null)).then((j) => {
+  // retry a few times: on a slow connection the first request can fail and the dots would stay plain
+  const img = (src) => { const im = new Image(); im.decoding = "async"; im.onload = kick; im.onerror = () => { if (!im._r) { im._r = 1; setTimeout(() => { im.src = src + (src.includes("?") ? "&" : "?") + "r=1"; }, 2500); } }; im.src = src; return im; };
+  const get = (n) => fetch("thumbs/thumbs.json").then((r) => (r.ok ? r.json() : Promise.reject(new Error("http " + r.status)))).then((j) => {
     if (!j || !j.m) return;
     G.thumbs = j;
-    G.sheetImgs = j.sheets.map((src) => { const im = new Image(); im.decoding = "async"; im.src = src; im.onload = kick; return im; });
+    G.sheetImgs = j.sheets.map(img);
     kick();
-  }).catch(() => {});
+  }).catch(() => { if (n < 3) setTimeout(() => get(n + 1), 2000 * (n + 1)); });
+  get(0);
 }
 function thumbOf(code) {
   const T = G.thumbs; if (!T || !code || !G.showThumbs) return null;
@@ -1477,19 +1480,21 @@ function histPush(e) {
   HX.undo.push(e); if (HX.undo.length > HX.MAX) HX.undo.shift();
   HX.redo = [];
   syncHistUi();
+  chgPushed(e);
 }
 // note and category writes made close together (one action) are grouped into one step
 function histRecordData(kind, id, prior, next) {
   if (HX.replaying) return;
   if (!HX.txn) {
     const nm = kind === "note" ? (next || prior || {}).title : null;
-    const T = (HX.txn = { label: HX.label || (nm ? `Edit "${short(nm, 28)}"` : "Edit categories"), notes: new Map(), meta: null });
-    histPush({ label: T.label, undo: () => applyDataStep(T, "prior"), redo: () => applyDataStep(T, "next") });
+    const T = (HX.txn = { label: HX.label || (nm ? `${!prior ? "Add" : !next ? "Delete" : "Edit"} "${short(nm, 28)}"` : "Edit categories"), notes: new Map(), meta: null });
+    histPush({ label: T.label, T, undo: () => applyDataStep(T, "prior"), redo: () => applyDataStep(T, "next") });
     setTimeout(() => { if (HX.txn === T) { HX.txn = null; HX.label = null; } }, 600);
   }
   const T = HX.txn;
   if (kind === "note") { const r = T.notes.get(id); if (r) r.next = next; else T.notes.set(id, { prior, next }); }
   else if (!T.meta) T.meta = { prior, next }; else T.meta.next = next;
+  clearTimeout(HX.chgT); HX.chgT = setTimeout(renderChanges, 80);
 }
 function applyDataStep(T, which) {
   if (T.meta && T.meta[which]) putMeta(hxClone(T.meta[which]));
@@ -1514,6 +1519,7 @@ function syncHistUi() {
   u.disabled = !lu; r.disabled = !lr;
   u.title = lu ? `Undo: ${lu.label} (Ctrl+Z) · ${HX.undo.length} step${HX.undo.length > 1 ? "s" : ""}` : "Nothing to undo";
   r.title = lr ? `Redo: ${lr.label} (Ctrl+Shift+Z) · ${HX.redo.length} step${HX.redo.length > 1 ? "s" : ""}` : "Nothing to redo";
+  renderChanges();
 }
 // node positions + pins, for undoing pins and moves of pinned branches
 function snapNodes(ids) { return ids.map((id) => { const n = G.byId.get(id); return n && { id, x: n.x, y: n.y, z: n.z, userPin: n.userPin ? hxClone(n.userPin) : null }; }).filter(Boolean); }
@@ -2780,6 +2786,7 @@ function tlApply() {
   for (const r of G.nodes) if (r.kind === "realm") set(r, U.has(r.id) || !G.nodes.some((g) => g.tp === r.id && !g._tl));
   syncHiddenUi();
   TL.hiddenCrop = hc; TL.hiddenFuture = hf;
+  syncHiddenNote();
   if (G.selected && nodeData(G.selected) && nodeData(G.selected)._tl) hidePreview();
   syncTimelineUi();
   kick();
@@ -2798,6 +2805,7 @@ function tlInit() {
     h("div", { class: "tl-track" }, cv, tip),
     h("div", { class: "tl-side" },
       h("span", { class: "tl-date", id: "tl-date" }),
+      h("button", { type: "button", class: "btn small tl-per", id: "tl-per", "aria-expanded": "false", title: "Zoom the timeline to a period, and save periods to come back to", onclick: () => tlPeriodPop() }, "Period"),
       h("div", { class: "seg small tl-crop", role: "group", "aria-label": "Range filter" },
         h("button", { type: "button", "data-crop": "hide", title: "Hide everything between the in and out points", onclick: () => tlCrop("hide") }, h("span", { class: "l-long" }, "Hide range"), h("span", { class: "l-short" }, "Hide")),
         h("button", { type: "button", "data-crop": "keep", title: "Keep only what is between the in and out points", onclick: () => tlCrop("keep") }, h("span", { class: "l-long" }, "Keep range"), h("span", { class: "l-short" }, "Keep"))),
@@ -2983,6 +2991,7 @@ function syncTimelineUi() {
   const bar = $("#timeline"); if (!bar) return;
   const head = TL.head == null ? null : TL.head;
   $("#tl-date").textContent = head == null ? "Latest" : fmtDay(head);
+  const pb = $("#tl-per"); if (pb) { const z = TL.v0 != null || TL.v1 != null; if (!z) TL.period = null; pb.classList.toggle("on", z); pb.textContent = z && TL.period ? short(TL.period, 24) : z ? "Zoomed · Period" : "Period"; }
   $("#tl-play").textContent = TL.playing ? "❚❚" : "▶";
   $("#tl-play").setAttribute("aria-label", TL.playing ? "Pause" : "Play the timeline");
   $("#tl-speed-l").textContent = TL_SPEEDS[TL.speed].label;
@@ -3810,7 +3819,7 @@ function refreshPreview() {
     const kids = gn.kind === "lens" && G.relate ? G.relate.top.map((x) => G.byId.get(x)).filter(Boolean) : G.nodes.filter((n) => n.tp === id);
     const ths = descPosts(gn, 12);
     const head = gn.full || gn.title;
-    const meta = gn.kind === "lens" && G.relate ? `${G.relate.top.length} related topics · ${G.relate.posts.size} related posts${G.relate.ai ? " · refined by Claude" : ""}`
+    const meta = gn.kind === "lens" && G.relate ? `${G.relate.top.length} related topics · ${G.relate.posts.size} related posts${G.relate.scans ? ` · ${G.relate.scans} horizon scans` : ""}${G.relate.ai ? " · refined by Claude" : ""}`
       : gn.kind === "core" ? `${st.notes.size} notes · ${G.posts.length} saved posts · ${G.nodes.filter((n) => n.kind === "group").length} groups`
       : gn.kind === "realm" ? realmStats(gn).toLowerCase() + " · saved inspiration, kept apart from the projects"
       : gn.kind === "group" ? groupStats(gn.grp).toLowerCase() : `${kids.length} topics · ${countPosts(gn)} posts`;
@@ -3823,7 +3832,7 @@ function refreshPreview() {
       kids.length ? h("div", { class: "pv-subs" }, kids.slice(0, 18).map((k) => h("button", { type: "button", class: "cite", onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) }, h("span", { class: "dot", style: `background:${k.color}` }), short(k.title, 34)))) : null,
       G.adding === id ? addForm(gn) : null,
       G.leveling === id ? levelForm(gn) : null,
-      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
+      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small primary", onclick: () => setView("table") }, "See all as a table") : null, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
     box.hidden = false; placePreview(); return;
   }
   const n = st.notes.get(id);
@@ -3876,85 +3885,300 @@ function placePreview() {
   box.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
 }
 
-/* ---------- relate: find everything connected to a goal or keyword ---------- */
-const STOPW = new Set("i im i'm am looking look looks to make making made a an the with for and of in on how what show me my all nodes node related relate want wanting using use do does can could about is are that this it from into some any find get see like need should would which who where when why our we you your please give help".split(" "));
-const GENERIC = new Set(["ai", "video", "videos", "image", "images", "new", "tool", "tools", "app", "3d", "create", "content"]);
-const SYN = [
-  ["robot", "robot,robots,robotic,robotics,humanoid,humanoids,unitree,galbot,gr00t,lerobot,exoskeleton,bionic,physical ai,figurelabs"],
-  ["higgsfield", "higgsfield,seedance,genjutsu,higgsfield soul,supercomputer"],
-  ["seedance", "seedance,higgsfield,dreamina,bytedance"],
-  ["ai video", "seedance,kling,higgsfield,runway,veo,sora,luma,pika,hailuo,minimax,wan,ltx,dreamina,omnihuman,act-two,aleph,invideo"],
-  ["ai film", "seedance,kling,higgsfield,runway,luma,ai short,ai film"],
-  ["splat", "splat,splats,splatting,gaussian,3dgs,4dgs,radiance,supersplat"],
-  ["gaussian", "splat,splats,splatting,gaussian,3dgs,4dgs,radiance"],
-  ["mocap", "mocap,motion capture,markerless,move ai,metahuman,rokoko,posecap,xsens,vicon"],
-  ["motion capture", "mocap,motion capture,markerless,metahuman,rokoko,posecap,xsens,vicon"],
-  ["projection", "projection,projection mapping,projector,mapped"],
-  ["hologram", "hologram,holographic,holobox,volumetric,holoportation"],
-  ["claude", "claude,anthropic,opus,fable,mcp,claude code"],
-  ["agent", "agent,agents,agentic,mcp,computer use,codex,astra"],
-  ["blender", "blender,geometry nodes,cycles"],
-  ["relight", "relight,relighting,beeble,aleph"],
-  ["keying", "keying,green screen,greenscreen,matte,roto,rotoscoping,sam 3,segment"],
-  ["green screen", "green screen,greenscreen,keying,matte,roto"],
-  ["unreal", "unreal,ue5,ue 5,metahuman"],
-  ["comfyui", "comfyui,comfy,wan,vace,flux"],
-  ["nano banana", "nano banana,gemini"],
-  ["led", "led,led wall,led screen,volume"],
-  ["vr", "vr,ar,xr,quest,vision pro,ray-ban,mixed reality"],
-  ["glasses", "glasses,ray-ban,vr,ar,xr"],
-  ["houdini", "houdini,simulation,fluid"],
-  ["virtual production", "virtual production,led wall,volume,ncam,stage"],
-  ["face", "face swap,deepfake,avatar,identity"],
-  ["3d model", "image-to-3d,trellis,hunyuan,tripo,rodin,mesh"],
+/* ---------- search engine: one ranked index over topics, saved posts and horizon scans ----------
+   Every word is reduced to a simple stem (avatars → avatar, mapping → map), rare words count for more than
+   common ones (BM25), every informative word of the query has to be found (not just any one of them), words
+   typed together score more when they appear together, and concept groups work both ways: "metahumans",
+   "digital avatars" and "virtual humans" all reach the same family of notes. Used by the map's search, the
+   Library, the Table and Ask, so every view agrees on what matches. */
+const SE_STOP = new Set("i im i'm am looking look looks to make making made a an the with for and of in on how what show me my all nodes node related relate want wanting using use do does can could about is are that this it from into some any find get see like need should would which who where when why our we you your please give help tell us have has had there their them they be been was were or by at as so if than then also just more most other others any every each anything something stuff things thing ideas idea research researches done suggest suggestion suggestions recommend recommendation recommendations approach approaches option options possible regarding around know explain summarise summarize overview anyone everything got currently right now".split(" "));
+const SE_GENERIC = new Set("ai video image tool app new create content use best latest work way list example ex 3d cool".split(" ").flatMap((w) => [w, w + "s"]));
+// [core members, related members]; any member found in the query brings in the rest
+const SE_CONCEPTS = [
+  ["metahuman,meta human,digital human,digital avatar,avatar,ai avatar,virtual human,digital double,synthetic human,synthetic presenter,ai presenter,virtual presenter,digital presenter,live avatar,talking avatar,ai concierge,digital host,virtual host,virtual influencer,ai influencer,ai character,digital character",
+   "lip sync,lipsync,facial animation,face capture,talking head,omnihuman,heygen,synthesia,hedra,audio2face,liveportrait,live portrait,motion capture,mocap,admm,concierge"],
+  ["motion capture,mocap,markerless mocap,performance capture,body tracking,markerless", "move ai,rokoko,xsens,vicon,posecap,face capture,metahuman,avatar,digital human"],
+  ["gaussian splat,gaussian splatting,splat,3dgs,4dgs,radiance field", "nerf,supersplat,volinga,volumetric,photogrammetry,reconstruction,digital twin"],
+  ["projection mapping,projection,projector,projected,projection wall", "immersive room,interactive wall,edge blending,led wall"],
+  ["virtual production,led volume,led stage,icvfx,in-camera vfx", "led wall,ndisplay,camera tracking,ncam,unreal,green screen"],
+  ["hologram,holographic,holobox,holoportation,volumetric display", "volumetric"],
+  ["robot,robotics,humanoid,physical ai,embodied ai", "unitree,galbot,gr00t,lerobot,exoskeleton,figure ai"],
+  ["ai agent,agentic,agent,autonomous agent", "mcp,computer use,claude code,codex,copilot,automation,vibe coding"],
+  ["mcp,model context protocol", "ai agent,agentic,claude"],
+  ["vibe coding,vibe coded,vibe code,no-code,low-code,ai app builder", "cursor,lovable,bolt.new,replit,v0,softr,glide,retool,claude code,codex,internal app"],
+  ["ai video,video generation,text to video,image to video,generative video,ai generated video", "seedance,kling,higgsfield,runway,veo,sora,luma,pika,hailuo,minimax,ltx,dreamina,ai film"],
+  ["ai film,ai short,ai filmmaking,ai movie", "seedance,kling,higgsfield,runway,veo,sora,ai video"],
+  ["smart glasses,ai glasses,ar glasses,meta glasses", "ray-ban,vr,xr,ar,wearable"],
+  ["vr,ar,xr,mixed reality,spatial computing,augmented reality,virtual reality", "vision pro,quest,smart glasses,headset,immersive"],
+  ["relight,relighting", "beeble,aleph,switchlight"],
+  ["keying,green screen,greenscreen,matte,rotoscoping,roto,segmentation", "sam 3,corridor key"],
+  ["blender", "geometry nodes,cycles,eevee"],
+  ["houdini", "simulation,fluid sim,particles"],
+  ["comfyui,comfy", "vace,flux,wan,workflow"],
+  ["unreal,unreal engine,ue5", "metahuman,ndisplay"],
+  ["image to 3d,3d generation,text to 3d", "trellis,hunyuan3d,tripo,rodin,mesh,3d model"],
+  ["claude,anthropic", "claude code,mcp,opus"],
+  ["second brain,2nd brain,knowledge base,knowledge graph,pkm", "obsidian,notion,notebooklm,tana,mem"],
+  ["audience insight,audience,audience analytics,audience data,audience intelligence,viewership,first-party data", "engagement,measurement,targeting,social listening,segmentation"],
+  ["on-premises,on-prem,local llm,self-hosted,private ai,local model", "gpu,data security,local-first"],
+  ["face swap,deepfake,face replacement", "avatar,digital human"],
+  ["hr,human resources,people ops", "payroll,leave,training,welfare,talent,compliance"],
+  ["talent,hiring,recruitment,talent discovery", "hr,outreach,scorecard"],
+  ["crm,client portal,account management", "quotation,proposal,internal app"],
+  ["interactive,interactivity,interactive installation", "projection mapping,sensor,touch,responsive"],
+  ["gaming,game,game engine", "unity,unreal,vibe coding"],
 ];
-function relTerms(q, extra) {
-  const low = " " + String(q || "").toLowerCase().replace(/[^a-z0-9.+#'\s-]/g, " ").replace(/\s+/g, " ").trim() + " ";
-  const raw = low.trim().split(" ").filter((w) => w && !STOPW.has(w));
-  const terms = new Map();
-  const add = (w, wt) => { w = w.trim(); if (!w || STOPW.has(w)) return; if ((terms.get(w) || 0) < wt) terms.set(w, wt); };
-  for (const w of raw) { add(w, GENERIC.has(w) ? 0.6 : 2); if (w.length > 4 && w.endsWith("s")) add(w.slice(0, -1), GENERIC.has(w) ? 0.6 : 2); if (w.endsWith("ics")) add(w.slice(0, -3), 2); }
-  const joined = " " + raw.join(" ") + " ";
-  for (const [k, list] of SYN) {
-    if (joined.includes(" " + k + " ") || joined.includes(" " + k + "s ") || (k.length > 4 && joined.includes(" " + k))) {
-      for (const s of list.split(",")) add(s, GENERIC.has(s) ? 0.6 : 2);
-      if (k.includes(" ")) for (const w of k.split(" ")) if (!list.split(",").includes(w)) terms.set(w, Math.min(terms.get(w) || 0.8, 0.8));
+function seStem(w) {
+  w = w.replace(/^'+|'+$/g, "").replace(/'s$/, "");
+  if (w.length <= 3 || /\d/.test(w)) return w;
+  if (w.endsWith("ies") && w.length > 4) w = w.slice(0, -3) + "y";
+  else if (w.endsWith("sses")) w = w.slice(0, -2);
+  else if (/(xes|ches|shes|zes)$/.test(w)) w = w.slice(0, -2);
+  else if (w.endsWith("s") && !/(ss|us|is|ys)$/.test(w)) w = w.slice(0, -1);
+  if (w.length > 5 && w.endsWith("ing")) { w = w.slice(0, -3); if (/([b-df-hj-np-tv-z])\1$/.test(w)) w = w.slice(0, -1); }
+  else if (w.length > 4 && w.endsWith("ed") && !w.endsWith("eed")) { w = w.slice(0, -2); if (/([b-df-hj-np-tv-z])\1$/.test(w)) w = w.slice(0, -1); }
+  if (w.length > 3 && w.endsWith("e") && !w.endsWith("ee")) w = w.slice(0, -1);
+  return w;
+}
+function seWords(s) { return String(s || "").toLowerCase().replace(/https?:\/\/\S+/g, " ").replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[^a-z0-9+#'.]+/g, " ").replace(/\.(?=\s|$)|(^|\s)\./g, " ").split(" ").filter(Boolean); }
+function seTok(s) { return seWords(s).map(seStem).filter((w) => w && w !== "'"); }
+const SE_CON = SE_CONCEPTS.map(([core, rel]) => ({ core: core.split(","), rel: rel.split(",") })).map((c) => ({ ...c, all: [...c.core.map((m) => ({ m, st: seTok(m), w: 0.85 })), ...c.rel.map((m) => ({ m, st: seTok(m), w: 0.4 }))] }));
+const SE = { src: null, hz: null, docs: [], df: new Map(), avg: {}, cache: new Map() };
+function seStripPosts(body) {
+  // a topic's own words: drop saved-post bullets (they're indexed as posts), links and the Part of line
+  const ls = String(body || "").split("\n"), out = [];
+  for (let i = 0; i < ls.length; i++) {
+    const t = ls[i].trim(), nx = (ls[i + 1] || "").trim();
+    if (/^[-*•]\s/.test(t) && /^https?:\/\/\S+$/.test(nx)) { i += /^\s*Tags:/.test(ls[i + 2] || "") ? 2 : 1; continue; }
+    if (/^Part of \[\[/.test(t) || /^https?:\/\/\S+$/.test(t)) continue;
+    out.push(ls[i]);
+  }
+  return out.join("\n");
+}
+function seField(text, w) {
+  const toks = seTok(text), pos = new Map();
+  toks.forEach((t, i) => { const a = pos.get(t); if (a) a.push(i); else pos.set(t, [i]); });
+  return { w, n: toks.length, pos, text };
+}
+function seBuild() {
+  if (SE.src === st.notes && SE.hz === st.horizon) return;
+  SE.src = st.notes; SE.hz = st.horizon; SE.cache.clear();
+  const docs = [];
+  const hzUrls = new Set((st.horizon || []).map((s) => s.post).filter(Boolean));
+  for (const n of st.notes.values()) {
+    const par = n.parent ? st.notes.get(n.parent) : null;
+    const date = dayMs(n.date) || n.created || n.updated || null;
+    docs.push({ id: n.id, type: "topic", noteId: n.id, title: squash(n.title) || "Untitled", cat: n.cat, date, f: {
+      title: seField(n.title, 3), cat: seField(catName(n.cat) + " " + (par ? par.title : ""), 0.8), body: seField(seStripPosts(n.body), 1) } });
+    parsePosts(n.body).forEach((p, i) => {
+      if (!p.url) return;
+      const g = p.tags;
+      docs.push({ id: `p:${n.id}:${i}`, type: hzUrls.has(p.url) ? "dup" : "post", noteId: n.id, title: squash(p.desc) || p.url, handle: p.handle, cat: n.cat, date: p.date || date, url: p.url, tags: g, f: {
+        title: seField(p.desc, 2), tags: seField(g ? [g.f, g.s, ...g.t, g.a].join(" ") : "", 1.5), handle: seField(p.handle, 1), ctx: seField(n.title, 0.5) } });
+    });
+  }
+  for (const s of st.horizon || []) {
+    docs.push({ id: "s:" + s.id, type: "scan", scan: s, title: squash(s.t), date: dayMs(s.d), url: s.post || "", f: {
+      title: seField(s.t, 3), tags: seField([...(s.tags || []), ...(s.pri || []), s.src].join(" "), 1.5), body: seField(s.notes, 1) } });
+  }
+  const df = new Map(), len = {}, cnt = {};
+  for (const d of docs) {
+    const seen = new Set();
+    let L = 0;
+    for (const f of Object.values(d.f)) { L += f.n * f.w; for (const t of f.pos.keys()) seen.add(t); }
+    d.len = L; len[d.type] = (len[d.type] || 0) + L; cnt[d.type] = (cnt[d.type] || 0) + 1;
+    for (const t of seen) df.set(t, (df.get(t) || 0) + 1);
+  }
+  SE.docs = docs; SE.df = df; SE.byId = new Map(docs.map((d) => [d.id, d]));
+  for (const k in len) SE.avg[k] = len[k] / cnt[k] || 1;
+}
+function seIdf(t) { const N = SE.docs.length || 1, d = SE.df.get(t) || 0; return Math.log(1 + (N - d + 0.5) / (d + 0.5)); }
+// how often a word or phrase occurs in a field
+function seCount(f, sts) {
+  const a = f.pos.get(sts[0]);
+  if (!a) return 0;
+  if (sts.length === 1) return a.length;
+  let c = 0;
+  for (const i of a) { let ok = true; for (let k = 1; k < sts.length; k++) { const b = f.pos.get(sts[k]); if (!b || !b.includes(i + k)) { ok = false; break; } } if (ok) c++; }
+  return c;
+}
+function seQuery(q, extra) {
+  const words = seWords(q).filter((w) => !SE_STOP.has(w));
+  const sts = words.map(seStem);
+  const groups = [];
+  let i = 0;
+  while (i < sts.length) {
+    // the longest concept member that starts here
+    let best = null;
+    for (const c of SE_CON) for (const m of c.all) {
+      const L = m.st.length;
+      if (!L || i + L > sts.length || sts.slice(i, i + L).join(" ") !== m.st.join(" ")) continue;
+      if (!best || L > best.L || (L === best.L && m.w > best.w)) best = { L, w: m.w };
+    }
+    if (best) {
+      const label = words.slice(i, i + best.L).join(" ");
+      const qk = sts.slice(i, i + best.L).join(" ");
+      const alts = [{ st: sts.slice(i, i + best.L), w: 1, m: label }];
+      const have = new Map([[qk, 0]]);
+      // concepts where the typed words are a core member lend all their members; ones where they're only related lend them weakly
+      const hitsC = SE_CON.map((c) => ({ c, m: c.all.find((m) => m.st.join(" ") === qk) })).filter((x) => x.m).sort((a, b) => b.m.w - a.m.w);
+      for (const { c, m: hm } of hitsC) for (const m of c.all) {
+        const k = m.st.join(" "), w = hm.w > 0.5 ? m.w : 0.3;
+        if (!k || have.has(k)) continue;
+        have.set(k, alts.length); alts.push({ st: m.st, w, m: m.m });
+      }
+      groups.push({ label, alts, gen: false });
+      i += best.L;
+    } else {
+      const w = words[i];
+      if (sts[i].length > 1 || /\d/.test(sts[i])) groups.push({ label: w, alts: [{ st: [sts[i]], w: 1, m: w }], gen: SE_GENERIC.has(w) || SE_GENERIC.has(sts[i]) });
+      i++;
     }
   }
-  for (const w of extra || []) add(String(w).toLowerCase(), 2);
-  return terms;
+  for (const k of extra || []) { const s = seTok(k); if (s.length) groups.push({ label: String(k), alts: [{ st: s, w: 0.7, m: String(k) }], gen: true, extra: true }); }
+  return { words: sts, groups };
 }
-const reCache = new Map();
-function hitTerm(text, term) {
-  if (term.length > 4 || term.includes(" ")) return text.includes(term);
-  let re = reCache.get(term);
-  if (!re) { re = new RegExp("(^|[^a-z0-9])" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)"); reCache.set(term, re); }
-  return re.test(text);
+const SE_FIELD_NAME = { title: "title", cat: "topic", body: "text", tags: "tags", handle: "creator", ctx: "topic" };
+function seScoreDoc(d, Q) {
+  const avg = SE.avg[d.type] || 1, K = 1.2, B = 0.5;
+  let total = 0, matched = 0, need = 0, idfAll = 0;
+  const why = [];
+  for (const g of Q.groups) {
+    let best = 0, bestWhy = null, bestW = 0;
+    for (const a of g.alts) {
+      let tf = 0, fld = null, fw = 0;
+      for (const [name, f] of Object.entries(d.f)) { const c = seCount(f, a.st); if (c) { tf += c * f.w; if (f.w > fw) { fw = f.w; fld = name; } } }
+      if (!tf) continue;
+      const idf = a.st.reduce((s, t) => s + seIdf(t), 0) / a.st.length * (a.st.length > 1 ? 1.3 : 1);
+      const sc = a.w * idf * (tf * (K + 1)) / (tf + K * (1 - B + B * d.len / avg));
+      if (sc > best) { best = sc; bestW = a.w; bestWhy = { m: a.m, fld, rel: a.w >= 1 ? 0 : a.w >= 0.8 ? 1 : 2 }; }
+    }
+    const gi = g.alts[0].st.reduce((s, t) => s + seIdf(t), 0);
+    if (!g.gen) { need++; idfAll += gi; }
+    if (best) { total += g.gen ? best * 0.5 : best; if (!g.gen) matched += bestW >= 0.8 ? 1 : 0.6; why.push(bestWhy); }
+  }
+  if (!total) return null;
+  // words typed next to each other score more when they appear together
+  if (Q.words.length > 1) { for (const f of Object.values(d.f)) if (seCount(f, Q.words)) { total *= f.w >= 2 ? 1.6 : 1.3; break; } }
+  return { score: total, matched, need, why };
 }
+function seSearch1(q, extra) {
+  seBuild();
+  const key = String(q).trim().toLowerCase() + "|" + (extra || []).join(",");
+  if (SE.cache.has(key)) return SE.cache.get(key);
+  const Q = seQuery(q, extra);
+  const res = { q: String(q).trim(), Q, hits: new Map(), partial: false };
+  if (!Q.groups.length) { SE.cache.set(key, res); return res; }
+  const all = [];
+  for (const d of SE.docs) { const r = seScoreDoc(d, Q); if (r) all.push([d, r]); }
+  // every informative word must be found (a near match counts 0.6), or two thirds of them in a long query
+  const strict = (r) => !r.need || r.matched / r.need >= (r.need <= 2 ? 0.79 : 0.66);
+  let keep = all.filter(([, r]) => strict(r));
+  // too few full matches: show the closest partial ones under them, marked as partial
+  if (keep.length < 5 && all.length > keep.length) {
+    const more = all.filter(([, r]) => !strict(r) && r.matched >= Math.min(1, r.need * 0.5)).sort((a, b) => b[1].score - a[1].score).slice(0, 30);
+    for (const x of more) x[1].partial = true;
+    if (more.length) { keep = keep.concat(more); res.partial = true; }
+  }
+  for (const [, r] of keep) { if (r.need) r.score *= Math.pow(Math.min(1, r.matched / r.need), 1.5); if (r.partial) r.score *= 0.6; }
+  keep.sort((a, b) => b[1].score - a[1].score);
+  const top = keep.length ? keep[0][1].score : 0;
+  for (const [d, r] of keep) if (r.score >= top * 0.18 || (r.partial && keep.length < 40)) res.hits.set(d.id, r);
+  if (SE.cache.size > 60) SE.cache.clear();
+  SE.cache.set(key, res);
+  return res;
+}
+// several terms narrow the search: "metahuman + unreal" keeps what matches both, "-wedding" or "not wedding" leaves those out
+function seTerms(q) {
+  const parts = String(q || "").replace(/(^|\s)-\s*(?=\S)/g, "$1 + -").replace(/\s+(?:not|without)\s+(?=\S)/gi, " + -").split(/\s+\+\s+|\s*\+\s*(?=\S)|\s*;\s*/).map((t) => t.trim()).filter(Boolean);
+  const pos = [], neg = [];
+  for (const t of parts) { const m = t.match(/^(?:-|not\s+|without\s+)(.+)$/i); if (m && m[1].trim()) neg.push(m[1].trim()); else pos.push(t); }
+  return { pos, neg };
+}
+function seSearch(q, extra) {
+  const T = seTerms(q);
+  if (T.pos.length <= 1 && !T.neg.length) return seSearch1(T.pos[0] || q, extra);
+  seBuild();
+  const key = "M|" + String(q).trim().toLowerCase();
+  if (SE.cache.has(key)) return SE.cache.get(key);
+  const res = { q: String(q).trim(), Q: { groups: [] }, hits: new Map(), partial: false, terms: T };
+  const runs = T.pos.map((t) => seSearch1(t)); // AI keywords would widen every term, so a narrowed search ignores them
+  res.Q.groups = runs.flatMap((r) => r.Q.groups);
+  const full = (r) => [...r.hits].filter(([, h]) => !h.partial);
+  let base = null;
+  if (runs.length) {
+    // what matches every term (full matches first; partial ones only when nothing matches them all)
+    const pick = (useAll) => {
+      const lists = runs.map((r) => new Map(useAll ? [...r.hits] : full(r)));
+      const out = new Map();
+      for (const [id, h0] of lists[0]) {
+        if (!lists.every((m) => m.has(id))) continue;
+        const hs = lists.map((m) => m.get(id));
+        const tops = runs.map((r) => Math.max(1e-6, ...[...r.hits.values()].map((x) => x.score)));
+        const score = hs.reduce((a, h, i) => a + (h.score / tops[i]) * 50, 0);
+        out.set(id, Object.assign({}, h0, { score, why: hs.flatMap((h) => (h.why || []).slice(0, 2)), partial: hs.some((h) => h.partial), matched: hs.reduce((a, h) => a + (h.matched || 0), 0), need: hs.reduce((a, h) => a + (h.need || 0), 0) }));
+      }
+      return out;
+    };
+    base = pick(false);
+    if (!base.size) { base = pick(true); if (base.size) res.partial = true; }
+  } else {
+    // only exclusions: start from everything
+    base = new Map(SE.docs.map((d) => [d.id, { score: 1, why: [], matched: 0, need: 0 }]));
+  }
+  if (T.neg.length) {
+    const drop = new Set();
+    for (const t of T.neg) for (const [id, h] of seSearch1(t).hits) if (!h.partial) drop.add(id);
+    // a topic is dropped with its posts, and a post with its topic only if the topic itself matched
+    for (const id of [...base.keys()]) { const d = SE.byId.get(id); if (drop.has(id) || (d && d.type !== "topic" && d.noteId && drop.has(d.noteId))) base.delete(id); }
+  }
+  res.hits = new Map([...base].sort((a, b) => b[1].score - a[1].score));
+  if (SE.cache.size > 60) SE.cache.clear();
+  SE.cache.set(key, res);
+  return res;
+}
+// "MetaHuman in title · avatar (related) in text"
+function seWhy(r) {
+  if (!r || !r.why) return "";
+  const seen = new Set();
+  return r.why.filter((w) => w && !seen.has(w.m) && seen.add(w.m)).slice(0, 3).map((w) => `${w.m}${w.rel === 1 ? " (same idea)" : w.rel === 2 ? " (related)" : ""} in ${SE_FIELD_NAME[w.fld] || "text"}`).join(" · ");
+}
+// the line of a document that best shows why it matched
+function seSnippet(d, r) {
+  if (!d) return "";
+  const f = d.f.body || d.f.title;
+  const words = new Set();
+  for (const w of (r && r.why) || []) if (w) for (const t of seTok(w.m)) words.add(t);
+  const lines = String(f.text || "").split("\n").map((l) => l.replace(/^[-*•#\s]+/, "").trim()).filter((l) => l && !/^https?:/.test(l));
+  for (const l of lines) if (seTok(l).some((t) => words.has(t))) return short(squash(l.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/\*\*/g, "")), 170);
+  return short(squash((lines[0] || "").replace(/\[\[([^\]]+)\]\]/g, "$1")), 170);
+}
+// notes that match directly or through one of their saved posts
+function seNoteSet(q) {
+  const r = seSearch(q), s = new Set();
+  for (const id of r.hits.keys()) { const d = SE.byId.get(id); if (d && d.noteId) s.add(d.noteId); }
+  return s;
+}
+
+/* ---------- relate: find everything connected to a goal or keyword ---------- */
 function relate(q, extra, aiNotes) {
-  const terms = relTerms(q, extra);
-  if (!terms.size) return null;
-  const strong = [...terms.values()].some((v) => v >= 2);
-  const need = strong ? 2 : 1.2;
+  const r = seSearch(q, extra);
+  if (!r.Q.groups.length) return null;
   const notes = new Map(), posts = new Set(), pscore = new Map();
-  for (const p of G.posts) {
-    // tools and the "about" tag count like the description; the kind of video / source only narrows a little
-    const g = p.tags, tx = ((p.handle || "") + " " + (p.title || "") + (g ? " " + g.t.join(" ") + " " + g.a : "")).toLowerCase(), tk = g ? (g.f + " " + g.s).toLowerCase() : "";
-    let s = 0;
-    for (const [w, wt] of terms) if (hitTerm(tx, w)) s += wt; else if (tk && hitTerm(tk, w)) s += wt * 0.45;
-    if (s >= need) { posts.add(p.id); pscore.set(p.id, s); notes.set(p.parentId, (notes.get(p.parentId) || 0) + s * 0.6); }
+  for (const [id, hit] of r.hits) {
+    const d = SE.byId.get(id); if (!d) continue;
+    if (d.type === "topic") { if (G.byId.has(id)) notes.set(id, (notes.get(id) || 0) + hit.score * 1.5); }
+    else if (d.type === "post" || d.type === "dup") {
+      if (G.postById && G.postById.has(id)) { posts.add(id); pscore.set(id, hit.score); }
+      if (G.byId.has(d.noteId)) notes.set(d.noteId, (notes.get(d.noteId) || 0) + hit.score * 0.4);
+    }
   }
-  for (const n of G.nodes) {
-    if (n.kind !== "note") continue;
-    const note = st.notes.get(n.id);
-    const title = String(n.title || "").toLowerCase(), ex = (note ? excerpt(note, 400) + " " + (String(note.body).match(/Key names:[^\n]*/) || [""])[0] : "").toLowerCase();
-    let s = 0;
-    for (const [w, wt] of terms) { if (hitTerm(title, w)) s += wt * 1.6; else if (hitTerm(ex, w)) s += wt * 0.7; }
-    if (s >= need) notes.set(n.id, (notes.get(n.id) || 0) + s * 1.5);
-  }
-  for (const id of aiNotes || []) if (G.byId.has(id)) notes.set(id, (notes.get(id) || 0) + 6);
+  // with several terms or a left-out term, AI picks only lift what already matched
+  const narrowed = !!(r.terms && (r.terms.pos.length > 1 || r.terms.neg.length));
+  for (const id of aiNotes || []) if (G.byId.has(id) && (!narrowed || notes.has(id))) notes.set(id, (notes.get(id) || 0) + 6);
   const top = [...notes.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  return { q: String(q).trim(), terms, notes, posts, pscore, top, ai: !!(aiNotes && aiNotes.length) };
+  const scans = [...r.hits.keys()].filter((id) => id.startsWith("s:")).length;
+  return { q: String(q).trim(), terms: new Map(r.Q.groups.map((g) => [g.label, 1])), notes, posts, pscore, top, scans, ai: !!(aiNotes && aiNotes.length) };
 }
 function computeLit(rel) {
   if (!rel || (!rel.notes.size && !rel.posts.size)) { G.lit = null; G.litPosts = null; return; }
@@ -4218,6 +4442,7 @@ function renderGraph() {
     date: n.date || null, created: n.created || null, due: n.due || null, milestone: n.milestone || null, event: n.event || null, status: n.status || null })), links);
   applyHighlight();
   refreshPreview();
+  syncHiddenNote();
 }
 function nodeRadius(n, deg) {
   const p = postCount(n);
@@ -4229,7 +4454,7 @@ function visibleNotes() {
   const f = st.filter;
   return [...st.notes.values()].filter((n) => (!f.size || f.has(catKey(n))) && (!st.who || n.author === st.who));
 }
-function matches(n, q) { return (n.title + " " + n.body + " " + nameOf(n.author) + " " + catName(n.cat)).toLowerCase().includes(q); }
+function matches(n, q) { return seNoteSet(q).has(n.id) || nameOf(n.author).toLowerCase() === q; }
 function applyHighlight() {
   const q = st.query.trim();
   let rel = null;
@@ -4249,3 +4474,169 @@ function applyHighlight() {
 function pulse(id) { if (!reduceMotion) { G.pulses.push({ id, t0: performance.now() }); kick(); } }
 function panTo(id) { if (st.view === "graph") centerOn(id); }
 function fitAll(instant) { if (st.view === "graph") fitCamera(instant === true); }
+
+/* ---------- table: every topic, saved post and horizon scan in one consistent, sortable table ---------- */
+const TV = { type: store.get("tvType", "auto"), pri: "", tag: "", topic: "", group: store.get("tvGroup", "none"), sort: null, limit: 150, saved: store.get("tvSaved", []) };
+const TV_TYPES = [["all", "Everything"], ["scan", "Horizon scans"], ["post", "Saved posts"], ["topic", "Topics and notes"], ["tidy", "Needs sorting"]];
+const priLabel = (s) => (s && s.pri && s.pri.length ? s.pri.join(" · ") : "No priority");
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "")) ? String(u) : "");
+function tvType(d) { return d.type === "scan" ? "Scan" : d.type === "topic" ? kindOf(st.notes.get(d.noteId) || {}) : "Post"; }
+function tvTopic(d) {
+  if (d.type === "scan") return priLabel(d.scan);
+  if (d.type === "topic") return catName(d.cat);
+  const n = st.notes.get(d.noteId); return n ? squash(n.title) : "";
+}
+function tvMonth(ms) { if (!ms) return "No date"; const t = new Date(ms); return t.toLocaleString(undefined, { month: "long", year: "numeric" }); }
+// things worth tidying: unsorted notes, loose notes with no topic and no links, repeated titles and links saved twice
+function tvTidy() {
+  seBuild();
+  const out = [], deg = degreeMap(), byTitle = new Map(), byUrl = new Map();
+  for (const n of st.notes.values()) {
+    const t = squash(n.title).toLowerCase(); if (t) byTitle.set(t, (byTitle.get(t) || []).concat(n.id));
+    for (const p of parsePosts(n.body)) if (p.url) byUrl.set(p.url, (byUrl.get(p.url) || new Set()).add(n.id));
+  }
+  for (const n of st.notes.values()) {
+    const why = [];
+    if (catKey(n) === "_none") why.push("No category");
+    if (!n.parent && !isHub(n) && !deg.get(n.id) && !postCount(n)) why.push("Loose: no topic above it, no links and no posts");
+    const same = byTitle.get(squash(n.title).toLowerCase()) || [];
+    if (same.length > 1) why.push(`Same title as ${same.length - 1} other note${same.length > 2 ? "s" : ""}`);
+    const dupLinks = parsePosts(n.body).filter((p) => p.url && byUrl.get(p.url).size > 1).length;
+    if (dupLinks) why.push(`${dupLinks} link${dupLinks > 1 ? "s" : ""} also saved in another note`);
+    if (why.length) { const d = SE.byId.get(n.id); if (d) out.push({ d, h: null, tidy: why.join(" · ") }); }
+  }
+  return out;
+}
+function tvRows() {
+  seBuild();
+  const q = st.query.trim();
+  const r = q ? seSearch(q) : null;
+  let rows = TV.type === "tidy" ? tvTidy()
+    : r ? [...r.hits.entries()].map(([id, h]) => ({ d: SE.byId.get(id), h })).filter((x) => x.d && x.d.type !== "dup")
+    : SE.docs.filter((d) => d.type !== "dup").map((d) => ({ d, h: null }));
+  if (TV.type === "tidy" && r) rows = rows.filter((x) => r.hits.has(x.d.id));
+  if (st.who) rows = rows.filter((x) => !x.d.noteId || (st.notes.get(x.d.noteId) || {}).author === st.who);
+  return { rows, r };
+}
+function tvEffType(counts) {
+  if (TV.type !== "auto") return TV.type;
+  return st.query.trim() ? "all" : counts.scan ? "scan" : "all";
+}
+function tvCompare(k) {
+  const v = {
+    title: (x) => x.d.title.toLowerCase(), type: (x) => tvType(x.d), topic: (x) => tvTopic(x.d).toLowerCase(), date: (x) => x.d.date || 0,
+    score: (x) => (x.h ? x.h.score : x.d.scan ? x.d.scan.score || 0 : 0),
+  }[k] || ((x) => x.d.date || 0);
+  return (a, b) => { const A = v(a), B = v(b); return A < B ? -1 : A > B ? 1 : 0; };
+}
+function tvCopy(rows, kind) {
+  const head = ["Title", "Type", "Topic or priority", "Date", st.query.trim() ? "Why it matched" : "Notes", "Link"];
+  const cells = rows.map(({ d, h, tidy }) => [d.title, tvType(d), tvTopic(d), d.date ? fmtDate(d.date) : "", tidy || (h ? seWhy(h) : d.scan ? d.scan.notes || "" : ""), d.url || ""]);
+  const text = kind === "csv"
+    ? [head, ...cells].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n")
+    : [head, head.map(() => "---"), ...cells].map((r) => "| " + r.map((c) => String(c).replace(/\|/g, "/").replace(/\n/g, " ")).join(" | ") + " |").join("\n");
+  navigator.clipboard.writeText(text).then(() => toast(`Copied ${rows.length} rows ${kind === "csv" ? "as CSV" : "as a table"}`), () => toast("Couldn't reach the clipboard here", "err"));
+}
+function tvBars(title, pairs, onPick, active) {
+  const max = Math.max(1, ...pairs.map((p) => p[1]));
+  return h("div", { class: "tv-chart" }, h("span", { class: "mono-lbl" }, title),
+    pairs.map(([k, n]) => h("button", { type: "button", class: "tv-bar" + (active === k ? " on" : ""), title: onPick ? `Show only ${k}` : null, onclick: onPick ? () => onPick(k) : null, disabled: !onPick },
+      h("span", { class: "k" }, short(k, 34)), h("span", { class: "b" }, h("i", { style: `width:${Math.max(3, Math.round(n / max * 100))}%` })), h("span", { class: "n" }, String(n)))));
+}
+function renderTable() {
+  if (st.view !== "table") return;
+  const box = $("#tv-body"); if (!box) return;
+  const q = st.query.trim();
+  const { rows: base, r } = tvRows();
+  const counts = { all: 0, scan: 0, post: 0, topic: 0 };
+  if (TV.type !== "tidy") for (const x of base) { counts.all++; counts[x.d.type === "scan" ? "scan" : x.d.type === "topic" ? "topic" : "post"]++; }
+  const type = tvEffType(counts);
+  let rows = type === "all" || type === "tidy" ? base : base.filter((x) => (type === "post" ? x.d.type === "post" : x.d.type === type));
+  const scansOn = type === "scan" || type === "all";
+  if (scansOn && TV.pri) rows = rows.filter((x) => x.d.type === "scan" && (x.d.scan.pri || []).some((p) => p.startsWith(TV.pri)));
+  if (scansOn && TV.tag) rows = rows.filter((x) => x.d.type === "scan" && (x.d.scan.tags || []).includes(TV.tag));
+  if (TV.topic) rows = rows.filter((x) => tvTopic(x.d) === TV.topic);
+  const sort = TV.sort || (q && type !== "tidy" ? { k: "score", dir: -1 } : { k: "date", dir: -1 });
+  const cmp = tvCompare(sort.k);
+  rows.sort((a, b) => cmp(a, b) * sort.dir || (b.d.date || 0) - (a.d.date || 0));
+
+  // heading, type tabs and filters
+  const hz = st.horizon || [];
+  $("#tv-title").textContent = q ? `Results for "${short(q, 60)}"` : type === "scan" ? "Horizon scans" : type === "tidy" ? "Needs sorting" : "Everything in the brain";
+  $("#tv-sub").textContent = `${rows.length} row${rows.length === 1 ? "" : "s"}` + (r && r.partial ? " · nothing matched every word, so close matches are shown" : "") +
+    (hz.length ? ` · ${hz.length} horizon scans synced from Notion${st.hzMeta && st.hzMeta.at ? " on " + fmtDate(dayMs(st.hzMeta.at)) : ""}` : " · horizon scans not synced yet");
+  const tabs = $("#tv-types");
+  tabs.replaceChildren(...TV_TYPES.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(type === k), onclick: () => { TV.type = k; store.set("tvType", k); TV.topic = ""; TV.limit = 150; renderTable(); } },
+    label, k !== "tidy" && counts[k] != null ? h("span", { class: "n" }, String(counts[k])) : null)));
+  const fl = $("#tv-filters");
+  fl.replaceChildren();
+  if (scansOn && hz.length) {
+    const pris = ["P1", "P2", "P3", "P4"].map((p) => [p, (hz.find((s) => (s.pri || []).some((x) => x.startsWith(p))) || { pri: [p] }).pri.find((x) => x.startsWith(p)) || p]);
+    const tags = [...new Set(hz.flatMap((s) => s.tags || []))].sort();
+    const sel = (id, label, val, opts, on) => h("label", { class: "tv-sel" }, h("span", { class: "mono-lbl" }, label), (() => { const s = h("select", { id }, opts.map(([v, t]) => h("option", { value: v }, t))); s.value = val; s.onchange = () => on(s.value); return s; })());
+    fl.append(sel("tv-pri", "Priority", TV.pri, [["", "All priorities"], ...pris], (v) => { TV.pri = v; renderTable(); }),
+      sel("tv-tag", "Tag", TV.tag, [["", "All tags"], ...tags.map((t) => [t, t])], (v) => { TV.tag = v; renderTable(); }));
+  }
+  const gsel = h("select", { id: "tv-group", "aria-label": "Group rows" }, [["none", "No grouping"], ["type", "Group by type"], ["topic", "Group by topic or priority"], ["month", "Group by month"]].map(([v, t]) => h("option", { value: v }, t)));
+  gsel.value = TV.group; gsel.onchange = () => { TV.group = gsel.value; store.set("tvGroup", TV.group); renderTable(); };
+  fl.append(gsel,
+    h("button", { type: "button", class: "btn small", onclick: () => tvCopy(rows, "md") }, "Copy as table"),
+    h("button", { type: "button", class: "btn small ghost", onclick: () => tvCopy(rows, "csv") }, "Copy CSV"),
+    q && !TV.saved.includes(q) ? h("button", { type: "button", class: "btn small ghost", onclick: () => { TV.saved = [q, ...TV.saved].slice(0, 12); store.set("tvSaved", TV.saved); renderTable(); } }, "Save this search") : null);
+  const sv = $("#tv-saved");
+  sv.hidden = !TV.saved.length;
+  sv.replaceChildren(h("span", { class: "mono-lbl" }, "Saved searches"), TV.saved.map((s) => h("span", { class: "tv-chip" + (s === q ? " on" : "") },
+    h("button", { type: "button", onclick: () => setSearch(s) }, s),
+    h("button", { type: "button", class: "x", "aria-label": `Remove saved search ${s}`, onclick: () => { TV.saved = TV.saved.filter((x) => x !== s); store.set("tvSaved", TV.saved); renderTable(); } }, "×"))));
+
+  // at-a-glance charts: what the rows are about, and when they came in
+  const byTopic = new Map(), byMonth = new Map();
+  for (const x of rows) { const t = tvTopic(x.d); byTopic.set(t, (byTopic.get(t) || 0) + 1); if (x.d.date) { const m = new Date(x.d.date); const k = m.getFullYear() * 12 + m.getMonth(); byMonth.set(k, (byMonth.get(k) || 0) + 1); } }
+  const topicPairs = [...byTopic.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const months = [...byMonth.keys()].sort((a, b) => a - b).slice(-8).map((k) => [new Date(Math.floor(k / 12), k % 12, 1).toLocaleString(undefined, { month: "short", year: "2-digit" }), byMonth.get(k)]);
+  $("#tv-charts").replaceChildren(
+    rows.length ? tvBars(type === "scan" ? "By priority" : "By topic", topicPairs, (k) => { TV.topic = TV.topic === k ? "" : k; renderTable(); }, TV.topic) : null,
+    months.length > 1 ? tvBars("By month added", months) : null,
+    TV.topic ? h("button", { type: "button", class: "btn small ghost", onclick: () => { TV.topic = ""; renderTable(); } }, `Showing only ${short(TV.topic, 30)} ×`) : null);
+
+  // the table itself
+  box.replaceChildren();
+  if (!rows.length) { box.append(h("p", { class: "lib-empty" }, q ? "Nothing matches. Try fewer words, or a broader one like \"avatar\" or \"agent\"." : type === "scan" ? "No horizon scans yet. They arrive with the daily sync from Notion." : "Nothing here.")); return; }
+  const scoreHead = q && type !== "tidy" ? "Match" : type === "scan" ? "Rating" : null;
+  const whyHead = type === "tidy" ? "Why it's listed" : q ? "Why it matched" : type === "scan" ? "Notes" : "About";
+  const cols = [["title", "Title"], ["type", "Type"], ["topic", type === "scan" ? "Priority" : "Topic"], ["date", "Date"], ...(scoreHead ? [["score", scoreHead]] : []), [null, whyHead], [null, "Source"]];
+  const th = (k, label) => h("th", { scope: "col", "aria-sort": k && sort.k === k ? (sort.dir > 0 ? "ascending" : "descending") : null },
+    k ? h("button", { type: "button", onclick: () => { TV.sort = { k, dir: sort.k === k ? -sort.dir : k === "title" || k === "type" || k === "topic" ? 1 : -1 }; renderTable(); } }, label, sort.k === k ? (sort.dir > 0 ? " ↑" : " ↓") : "") : label);
+  const top = rows.length && rows[0].h ? Math.max(...rows.map((x) => (x.h ? x.h.score : 0))) : 0;
+  const tr = ({ d, h: hit, tidy }) => {
+    const n = d.noteId ? st.notes.get(d.noteId) : null;
+    const open = d.noteId ? () => openNote(d.noteId, { pan: false }) : null;
+    const about = tidy || (hit ? seWhy(hit) + (seSnippet(d, hit) && d.type !== "scan" ? " — " + seSnippet(d, hit) : "") : d.type === "scan" ? d.scan.notes || "" : d.type === "post" ? (d.handle ? "@" + d.handle + (d.tags && d.tags.t.length ? " · " + d.tags.t.join(", ") : "") : "") : excerpt(n || {}, 140));
+    const link = safeUrl(d.url), notion = d.type === "scan" ? `https://www.notion.so/${String(d.scan.id).replace(/[^0-9a-f]/gi, "")}` : "";
+    const sc = hit ? Math.round(hit.score / (top || 1) * 100) : d.scan ? d.scan.score : null;
+    return h("tr", { class: hit && hit.partial ? "partial" : null },
+      h("td", { "data-l": "Title", class: "t" }, open ? h("button", { type: "button", class: "tv-open", onclick: open, title: "Open the note" }, short(d.title, 110)) : link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, short(d.title, 110)) : short(d.title, 110)),
+      h("td", { "data-l": "Type" }, h("span", { class: "pill tv-type " + d.type }, tvType(d))),
+      h("td", { "data-l": type === "scan" ? "Priority" : "Topic" }, d.cat ? dot(d.cat) : null, " ", short(tvTopic(d), 48)),
+      h("td", { "data-l": "Date", class: "dt" }, d.date ? fmtDate(d.date) : "—"),
+      scoreHead ? h("td", { "data-l": scoreHead, class: "sc" }, sc != null ? h("span", { class: "tv-score" }, h("i", { style: `width:${clamp(sc, 0, 100)}%` }), h("b", null, String(sc))) : "—") : null,
+      h("td", { "data-l": whyHead, class: "why" }, short(about, 220)),
+      h("td", { "data-l": "Source", class: "src" }, link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, srcLabel(link) + " ↗") : null, notion ? h("a", { href: notion, target: "_blank", rel: "noopener noreferrer" }, "Notion ↗") : null));
+  };
+  const keyOf = { type: (x) => tvType(x.d), topic: (x) => tvTopic(x.d), month: (x) => tvMonth(x.d.date) }[TV.group];
+  const shown = rows.slice(0, TV.limit);
+  const tbl = h("table", { class: "tv-table" }, h("thead", null, h("tr", null, cols.map(([k, l]) => th(k, l)))));
+  if (keyOf) {
+    const groups = new Map();
+    for (const x of shown) { const k = keyOf(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+    for (const [k, xs] of groups) tbl.append(h("tbody", null, h("tr", { class: "grp" }, h("th", { colspan: String(cols.length), scope: "rowgroup" }, k, h("span", { class: "n" }, ` ${xs.length}`))), xs.map(tr)));
+  } else tbl.append(h("tbody", null, shown.map(tr)));
+  box.append(h("div", { class: "tv-scroll" }, tbl));
+  if (rows.length > shown.length) box.append(h("button", { type: "button", class: "btn small tv-more", onclick: () => { TV.limit += 300; renderTable(); } }, `Show ${Math.min(300, rows.length - shown.length)} more of ${rows.length - shown.length}`));
+}
+// put a search in the search box from anywhere (saved searches, Ask's "see all")
+function setSearch(q) {
+  const el = $("#q"); el.value = q; st.query = q; st.cited = null;
+  if (G.relate && G.relate.q !== q.trim()) { G.relate = null; if (st.view === "graph") renderGraph(); }
+  applyHighlight(); renderLibrary(); renderTable(); placeQX();
+}
