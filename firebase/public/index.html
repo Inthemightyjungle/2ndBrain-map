@@ -883,6 +883,52 @@ body.locked .app{visibility:hidden}
   #b-changes .t{display:none}
 }
 
+/* timeline From / To (v52): a date at each end of the strip, each with a reset */
+.timeline{grid-template-columns:auto auto minmax(0,1fr) auto}
+.tl-rng{display:flex;align-items:center;gap:4px;height:34px;padding:0 4px 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg-2)}
+.tl-rng.on{border-color:rgba(56,225,255,.55);background:rgba(56,225,255,.08)}
+.tl-rl{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.tl-dt{width:auto!important;height:28px!important;border:0!important;background:transparent!important;color:var(--ink);font:500 12px var(--font-mono);padding:0 2px!important;color-scheme:dark}
+.tl-dt::-webkit-calendar-picker-indicator{filter:invert(.8);cursor:pointer}
+.tl-rst{width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--accent);font:600 14px var(--font-mono);cursor:pointer;padding:0}
+.tl-rst:hover:not(:disabled){background:rgba(56,225,255,.14)}
+.tl-rst:disabled{color:var(--muted);opacity:.45;cursor:default}
+.tl-track .tl-date{position:absolute;right:6px;top:2px;min-width:0;font-size:10.5px;pointer-events:none;background:rgba(10,18,29,.85);padding:1px 6px;border-radius:4px}
+@media (max-width:900px){
+  .timeline{grid-template-columns:auto auto auto;grid-template-areas:"ctl from to" "track track track"}
+  .tl-from{grid-area:from;justify-self:end}.tl-to{grid-area:to}
+}
+@media (max-width:520px){
+  .timeline{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:"ctl ctl" "from to" "track track"}
+  .tl-rng{min-width:0}.tl-dt{min-width:0;flex:1}
+}
+
+/* search results ranked (v52) */
+.pv-rank{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:2px;max-height:330px;overflow-y:auto}
+.pr-b{display:grid;grid-template-columns:18px 10px minmax(0,1fr) 54px;align-items:center;gap:7px;width:100%;background:none;border:0;border-radius:6px;padding:5px 6px;color:var(--ink);font:500 12.5px var(--font-body,inherit);text-align:left;cursor:pointer}
+.pr-b:hover{background:rgba(56,225,255,.08)}
+.pr-n{font:600 10.5px var(--font-mono);color:var(--muted);text-align:right}
+.pr-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.pr-bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.pv-rank li:first-child .pr-t{font-weight:600}
+.pill.new{background:rgba(56,225,255,.16);color:var(--accent);border-color:rgba(56,225,255,.5);font-size:10px;padding:1px 6px}
+.pv-watch .pr-b{grid-template-columns:18px 10px minmax(0,1fr) auto}
+
+/* simple + advanced controls (v52) */
+.deck .adv{display:none}
+.deck.adv-on:not(.collapsed) .deck-row.adv{display:flex}
+.deck.adv-on .tgl.adv{display:inline-flex}
+.deck-adv{height:28px;padding:0 10px;border-radius:7px;border:1px dashed var(--line-strong);background:transparent;color:var(--muted);font:600 11px var(--font-mono);letter-spacing:.06em;cursor:pointer;white-space:nowrap}
+.deck-adv:hover{color:var(--ink);border-color:var(--accent)}
+.deck-hint{margin:0;font:500 11.5px var(--font-mono);color:var(--muted);letter-spacing:.02em;max-width:560px}
+.deck.collapsed .deck-hint{display:none}
+.tools-w{position:relative;display:inline-flex}
+.tools-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:40;display:grid;gap:4px;padding:6px;min-width:190px;border-radius:10px;background:rgba(10,18,29,.97);border:1px solid #233d50;box-shadow:0 14px 36px rgba(0,0,0,.5)}
+.tools-pop[hidden]{display:none}
+.tools-pop .btn{justify-content:flex-start;width:100%}
+.tools-pop .btn .t{display:inline!important}
+
 body.gated > *:not(#gate):not(script){visibility:hidden}
 .gate{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:16px;background:radial-gradient(900px 600px at 30% 20%,rgba(56,225,255,.10),transparent 70%),radial-gradient(700px 500px at 80% 90%,rgba(255,92,170,.08),transparent 70%),var(--bg,#04070d)}
 .gate[hidden]{display:none}
@@ -955,10 +1001,14 @@ body.gated > *:not(#gate):not(script){visibility:hidden}
       </div>
       <button class="btn primary" id="b-capture" title="Capture a thought (N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="t">Capture</span></button>
       <button class="btn" id="b-ask" data-ai title="Ask the brain (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span class="t">Ask</span></button>
-      <button class="btn" id="b-rewire" data-ai title="Let AI find connections across the notes shown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7 7l10 0M6.2 8l4.8 8M17.9 9l-4.8 7.2"/></svg><span class="t">Find links</span></button>
       <button class="btn" id="b-voice" title="Voice notes: record a conversation and turn it into a mind map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="t">Voice notes</span></button>
+      <div class="tools-w">
+      <button class="btn" id="b-tools" type="button" aria-expanded="false" aria-controls="tools-pop" title="Find links, recalibrate, import"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="t">Tools</span></button>
+      <div class="tools-pop hud" id="tools-pop" hidden role="menu">
+      <button class="btn" id="b-rewire" data-ai title="Let AI find connections across the notes shown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7 7l10 0M6.2 8l4.8 8M17.9 9l-4.8 7.2"/></svg><span class="t">Find links</span></button>
       <button class="btn" id="b-recal" title="Recalibrate the map: tidy the layout and move topics that sit under the wrong branch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/><circle cx="12" cy="12" r="2.2"/></svg><span class="t">Recalibrate</span></button>
       <button class="btn" id="b-import" title="Import notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg><span class="t">Import</span></button>
+      </div></div>
     </div>
   </header>
 
@@ -971,28 +1021,30 @@ body.gated > *:not(#gate):not(script){visibility:hidden}
         <button class="deck-tgl" id="deck-tgl" type="button" aria-expanded="false" aria-controls="deck">View options</button>
         <div class="deck-row"><span class="mono-lbl deck-lbl">View</span>
           <div class="seg" role="group" aria-label="Dimension"><button id="m-2d" aria-pressed="true">2D</button><button id="m-3d" aria-pressed="false">3D</button></div>
-          <div class="seg" role="group" aria-label="Arrange"><button data-arr="free" aria-pressed="true" title="Free-flowing map">Free</button><button data-arr="pillars" aria-pressed="false" title="One column per main topic, side by side">Pillars</button><button data-arr="grid" aria-pressed="false" title="Topics in neat sectors">Grid</button><button data-arr="explode" aria-pressed="false" title="Spread every node out wide, each one kept near its main node">Explode</button></div>
+          <div class="seg" role="group" aria-label="Arrange"><button data-arr="free" aria-pressed="true" title="Free: a natural, free-flowing map" data-hint="Free: a natural, free-flowing map">Free</button><button data-arr="pillars" aria-pressed="false" title="Pillars: one column per main topic, side by side" data-hint="Pillars: one column per main topic, side by side">Pillars</button><button data-arr="grid" aria-pressed="false" title="Grid: topics lined up in neat sectors" data-hint="Grid: topics lined up in neat sectors">Grid</button><button data-arr="explode" aria-pressed="false" title="Explode: every node spread out wide around its main topic" data-hint="Explode: every node spread out wide around its main topic">Explode</button></div>
           <button class="tgl" id="o-spin" aria-pressed="true" hidden>Orbit</button>
         </div>
-        <div class="deck-row"><span class="mono-lbl deck-lbl">Layout</span>
+        <div class="deck-row adv"><span class="mono-lbl deck-lbl">Layout</span>
           <div class="seg" role="group" aria-label="Layout"><button data-layout="cluster" aria-pressed="true" title="Group nodes by category">Cluster</button><button data-layout="proximity" aria-pressed="false" title="Place linked nodes close together">Proximity</button><button data-layout="mixed" aria-pressed="false" title="Links first, with a loose pull towards each category">Mixed</button></div>
         </div>
-        <div class="deck-row"><span class="mono-lbl deck-lbl">Labels</span>
+        <div class="deck-row adv"><span class="mono-lbl deck-lbl">Labels</span>
           <button class="tgl" id="o-labauto" aria-pressed="true" title="Show more or less text automatically as you zoom">Auto</button>
           <input type="range" class="lab-range" id="o-lablvl" min="0" max="4" step="1" value="2" aria-label="How much text to show on the map" title="Drag for more or less text">
           <span class="lab-name" id="o-labname">Auto · + Key topics</span>
         </div>
         <div class="deck-row"><span class="mono-lbl deck-lbl">Show</span>
-          <button class="tgl" id="o-rel" aria-pressed="true" title="Show or hide the curved relation lines between topics">Relations</button>
-          <button class="tgl" id="o-ai" aria-pressed="true">AI links</button>
           <button class="tgl" id="o-posts" aria-pressed="true" title="Show every saved post around its topic">Posts</button>
-          <button class="tgl" id="o-thumbs" aria-pressed="true" title="Show post thumbnails on the map and in previews">Thumbnails</button>
-          <button class="tgl" id="o-timeline" aria-pressed="true" title="Show the timeline bar">Timeline</button>
-          <button class="tgl" id="o-xr" hidden title="Step into the map on Apple Vision Pro (or another headset): pinch to pick, pinch and drag to turn, two hands to resize and move">◎ Vision Pro</button>
-          <button class="tgl" id="o-gesture" aria-pressed="false" title="Control the map with hand gestures through your camera">✋ Gestures</button>
+          <button class="tgl" id="o-timeline" aria-pressed="true" title="Show the timeline bar with the From / To dates">Timeline</button>
+          <button class="tgl adv" id="o-rel" aria-pressed="true" title="Show or hide the curved relation lines between topics">Relations</button>
+          <button class="tgl adv" id="o-ai" aria-pressed="true" title="Show or hide the links Claude suggested">AI links</button>
+          <button class="tgl adv" id="o-thumbs" aria-pressed="true" title="Show post thumbnails on the map and in previews">Thumbnails</button>
+          <button class="tgl adv" id="o-xr" hidden title="Step into the map on Apple Vision Pro (or another headset): pinch to pick, pinch and drag to turn, two hands to resize and move">◎ Vision Pro</button>
+          <button class="tgl adv" id="o-gesture" aria-pressed="false" title="Control the map with hand gestures through your camera">✋ Gestures</button>
           <button class="tgl hid-btn" id="o-hidden" hidden title="Nodes you hid with the eye. Click to show them again.">Hidden</button>
-          <button class="tgl tl-filter" id="o-tlcrop" aria-pressed="true" hidden title="Some items are hidden by the timeline range filter. Click to show everything again.">Timeline filter</button>
+          <button class="tgl tl-filter" id="o-tlcrop" aria-pressed="true" hidden title="Some items are hidden by the From / To dates. Click to show everything again.">Timeline filter</button>
+          <button class="deck-adv" id="deck-adv" type="button" aria-expanded="false" title="Layout, labels, relations, thumbnails and gestures">More options ▾</button>
         </div>
+        <p class="deck-hint" id="deck-hint" aria-live="polite"></p>
       </div>
       <div class="zoomctl">
         <button id="z-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -1409,6 +1461,7 @@ async function putNote(n) {
   for (const k of ["date", "due", "milestone", "event", "status"]) if (n[k] != null && n[k] !== "") data[k] = n[k];
   // filing a project under a pillar remembers the pillar; other categories keep any pillar it had
   if (PILLAR_RE.test(data.cat)) data.pillar = data.cat; else if (n.pillar) data.pillar = n.pillar;
+  if (n.watch && n.watch.q) data.watch = { q: String(n.watch.q).slice(0, 200), seen: (n.watch.seen || []).slice(0, 60), at: n.watch.at || Date.now() };
   const local = { id: n.id, author, ...data };
   histRecordData("note", n.id, hxClone(st.notes.get(n.id) || null), hxClone(local));
   if (!st.byAuthor.has(author)) st.byAuthor.set(author, new Map());
@@ -2486,7 +2539,9 @@ function render(t) {
     const hov = n.id === G.hover;
     let pop = 1;
     if (n._born) pop = 0.35 + 0.65 * (n._grow || 0);
-    const r = pop * Math.max(isPost ? 1.6 : 3, dR(n) * p.s * (isPost && (n.free || hov) ? 1.6 : 1)) * (hov && !isPost ? 1.04 : 1);
+    // in focus the opened topics keep a readable sphere however far out it is zoomed (expanding a level zooms out)
+    const minR = isPost ? 1.6 : inGroup && inGroup.has(n.id) ? (n.kind === "note" ? (n.hub ? 8 : 6.5) : 9.5) : 3;
+    const r = pop * Math.max(minR, dR(n) * p.s * (isPost && (n.free || hov) ? 1.6 : 1)) * (hov && !isPost ? 1.04 : 1);
     // during a search the rest of the map stays faintly visible underneath, so the search overlooks everything
     const a0 = (vis ? 1 : bgLayer ? 0.5 : near && !inGroup ? (isPost ? 0.03 : 0.06) : lensView ? (isPost ? 0.18 : 0.32) : 0.15) * da * fade(n);
     ctx.globalAlpha = a0;
@@ -3440,17 +3495,27 @@ function togglePull(id, relayout) {
   const slotOf = new Map();
   const postTarget = new Map();
   let rootPos = C;
-  const relArr = g.kind === "relate" ? G.arrange : null;
+  // in Pillars or Grid the opened topic lines up too (not the radial tree): a search keeps the chosen arrangement;
+  // a shaken topic gets one aligned column per branch, its sub-topics stacked under it
+  const isRel = g.kind === "relate";
+  const relArr = (G.arrange === "grid" || G.arrange === "pillars") && (isRel || g.members.length) ? (isRel ? G.arrange : "pillars") : null;
   for (const m of G.nodes) { m._route = m._rsrc = m._labCap = undefined; }
   let lensBus = 0;   // set when the search is laid out as pillars / grid
   if (relArr === "pillars" || relArr === "grid") {
     // the search follows the map's arrangement. Every matched topic is a "card": the topic, its label, and its posts
     // in a small grid under it. Cards are sized from their label and post count, so nothing can overlap.
     // Pillars: one column per main group (tall ones split side by side). Grid: equal cells, ordered by group.
-    const gi0 = (m) => { const k = GROUP_ORDER.indexOf(m.grp); return k < 0 ? 99 : k; };
     // keep the search's own hierarchy: sub-topics follow their parent topic (and stay in its pillar)
     const inM = new Set(g.members.map((m) => m.id)), byM = new Map(g.members.map((m) => [m.id, m]));
     const parOf = (m) => (m.tp && m.tp !== m.id && inM.has(m.tp) ? m.tp : null);
+    // a search is grouped by main topic; a shaken topic by its own branches, biggest first
+    const branchIdx = new Map();
+    if (!isRel) {
+      const kids0 = new Map(); for (const m of g.members) { const q = parOf(m); if (q) kids0.set(q, (kids0.get(q) || 0) + 1); }
+      g.members.filter((m) => !parOf(m)).map((m, i) => ({ m, i, w: (kids0.get(m.id) || 0) * 4 + own.get(m.id).length }))
+        .sort((a, b) => GROUP_ORDER.indexOf(a.m.grp) - GROUP_ORDER.indexOf(b.m.grp) || b.w - a.w || a.i - b.i).forEach((e, k) => branchIdx.set(e.m.id, k));
+    }
+    const gi0 = (m) => { if (!isRel) return branchIdx.has(m.id) ? branchIdx.get(m.id) : 999; const k = GROUP_ORDER.indexOf(m.grp); return k < 0 ? 99 : k; };
     const kidsM = new Map();
     for (const m of g.members) { const q = parOf(m); if (q) { if (!kidsM.has(q)) kidsM.set(q, []); kidsM.get(q).push(m); } }
     const depthOf = new Map(), rootOf = new Map(), ms = [];
@@ -3463,7 +3528,7 @@ function togglePull(id, relayout) {
     // (labels in a crowded layout are shortened so every column fits on screen side by side)
     let cap = 33;
     const labPx = (m) => Math.min(cap, String(m.title || "").length) * 7.4 + 16;
-    const TOP = 230, GX_ = 46, GY = 34;
+    let TOP = 230; const GX_ = 46, GY = 34;
     lensBus = TOP * 0.5;
     const order = [...new Set(ms.map(gi))].sort((a, b) => a - b);
     const SW = Math.max(600, G.W - 90);
@@ -3477,6 +3542,7 @@ function togglePull(id, relayout) {
     let card, place, totW = 1, totH = 1, kz = 0.5;
     const layout = (k) => {
       totW = 1; totH = 1;
+      TOP = Math.max(230, 120 / k);   // room for the parent's box and label, which are drawn at a fixed screen size
       card = new Map(ms.map((m) => {
         const n = own.get(m.id).length, w = Math.max(labPx(m) / k + 16, 2 * m.r + 70, Math.min(n, 6) * SP + 26);
         const cc = Math.max(1, Math.min(n || 1, Math.floor((w - 18) / SP))), rows = n ? Math.ceil(n / cc) : 0;
@@ -4222,6 +4288,7 @@ function tlDates() {
   if (!isFinite(lo)) lo = now - 8 * WEEK;
   // far right = the latest entry (or today), plus a short look-ahead for upcoming deadlines; later ones gather at the edge
   TL.t0 = weekStart(lo); TL.t1 = weekStart(hi) + 13 * WEEK;
+  TL.rec0 = dayStart(lo); TL.rec1 = dayStart(hi);   // earliest and latest record: what the From / To resets go back to
   TL.later = TL.marks.filter((m) => m.t >= TL.t1).sort((a, b) => a.t - b.t);
   // entries per week (for the activity strip)
   const nW = Math.max(1, Math.round((TL.t1 - TL.t0) / WEEK));
@@ -4242,6 +4309,9 @@ const tlOut = () => (TL.out == null ? TL.t1 : TL.out);
 function cropHit(t) { const c = TL.crop; if (!c) return false; return c.mode === "hide" ? t >= c.a && t < c.b : t < c.a || t >= c.b; }
 // decide what is hidden: not yet born (after the playhead) or cut by the range filter
 function tlApply() {
+  // the range filter is simply the From / To dates
+  TL.crop = TL.in == null && TL.out == null ? null : { mode: "keep", a: tlIn(), b: tlOut() };
+  store.set("tlCrop", TL.crop);
   const head = TL.head == null ? Infinity : TL.head;
   const now = performance.now();
   let hc = 0, hf = 0, born = 0;
@@ -4278,6 +4348,30 @@ function tlApply() {
   syncTimelineUi();
   kick();
 }
+// From / To: a date at each end of the timeline. The map shows what was added between them; each ↺ puts its end
+// back to the earliest / latest record. Dragging the in and out handles on the strip moves the same two dates.
+function rangeField(side) {
+  const from = side === "from";
+  const inp = h("input", { type: "date", class: "tl-dt", id: "tl-" + side, "aria-label": from ? "Show from" : "Show to",
+    onchange: () => { const t = fromYmdT(inp.value); if (from) tlSetRange(t, TL.out == null ? null : TL.out - DAY); else tlSetRange(TL.in, t); } });
+  const rst = h("button", { type: "button", class: "tl-rst", id: "tl-" + side + "-r", "aria-label": from ? "Reset to the earliest record" : "Reset to the latest record",
+    title: from ? "Back to the earliest record" : "Back to the latest record", onclick: () => (from ? tlSetRange(null, TL.out == null ? null : TL.out - DAY) : tlSetRange(TL.in, null)) }, "↺");
+  return h("div", { class: "tl-rng tl-" + side }, h("span", { class: "tl-rl" }, from ? "From" : "To"), inp, rst);
+}
+const fromYmdT = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || "")); return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null; };
+const ymdT = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// a = first day shown, b = last day shown (inclusive); null = that end is open (earliest / latest record)
+function tlSetRange(a, b) {
+  const A = a == null || a <= TL.rec0 ? null : dayStart(a);
+  const B = b == null || b >= TL.rec1 ? null : dayStart(b) + DAY;
+  if (A != null && B != null && B <= A) { toast("The From date has to be before the To date", "err"); syncTimelineUi(); return; }
+  TL.in = A; TL.out = B; store.set("tlIn", A); store.set("tlOut", B);
+  TL.period = null;
+  // the strip zooms to the chosen dates (with a little room either side) so the range is easy to read
+  if (A == null && B == null) tlSetView(TL.t0, TL.t1);
+  else { const a0 = A ?? TL.t0, b0 = B ?? TL.t1, pad = Math.max(DAY, (b0 - a0) * 0.04); tlSetView(a0 - pad, b0 + pad); }
+  tlApply();
+}
 function tlInit() {
   const wrap = G.wrap;
   const speedLbl = h("span", { class: "tl-speed-l", id: "tl-speed-l" }, TL_SPEEDS[TL.speed].label);
@@ -4289,14 +4383,9 @@ function tlInit() {
       h("div", { class: "tl-speed", role: "group", "aria-label": "Playback speed" },
         h("button", { type: "button", class: "tl-sp", "aria-label": "Slower", title: "Slower", onclick: () => tlSpeed(-1) }, "−"), speedLbl,
         h("button", { type: "button", class: "tl-sp", "aria-label": "Faster", title: "Faster", onclick: () => tlSpeed(1) }, "+"))),
-    h("div", { class: "tl-track" }, cv, tip),
-    h("div", { class: "tl-side" },
-      h("span", { class: "tl-date", id: "tl-date" }),
-      h("button", { type: "button", class: "btn small tl-per", id: "tl-per", "aria-expanded": "false", title: "Zoom the timeline to a period, and save periods to come back to", onclick: () => tlPeriodPop() }, "Period"),
-      h("div", { class: "seg small tl-crop", role: "group", "aria-label": "Range filter" },
-        h("button", { type: "button", "data-crop": "hide", title: "Hide everything between the in and out points", onclick: () => tlCrop("hide") }, h("span", { class: "l-long" }, "Hide range"), h("span", { class: "l-short" }, "Hide")),
-        h("button", { type: "button", "data-crop": "keep", title: "Keep only what is between the in and out points", onclick: () => tlCrop("keep") }, h("span", { class: "l-long" }, "Keep range"), h("span", { class: "l-short" }, "Keep"))),
-      h("button", { type: "button", class: "tl-hidden", id: "tl-hidden", hidden: "", title: "Show everything again", onclick: () => tlCrop(null) })));
+    rangeField("from"),
+    h("div", { class: "tl-track" }, cv, tip, h("span", { class: "tl-date", id: "tl-date", hidden: "" })),
+    rangeField("to"));
   wrap.append(bar);
   TL.cv = cv; TL.ctx = cv.getContext("2d"); TL.tip = tip;
   if (window.ResizeObserver) new ResizeObserver(() => tlDraw()).observe(cv);
@@ -4477,21 +4566,18 @@ function tlDraw() {
 function syncTimelineUi() {
   const bar = $("#timeline"); if (!bar) return;
   const head = TL.head == null ? null : TL.head;
-  $("#tl-date").textContent = head == null ? "Latest" : fmtDay(head);
-  const pb = $("#tl-per"); if (pb) { const z = TL.v0 != null || TL.v1 != null; if (!z) TL.period = null; pb.classList.toggle("on", z); pb.textContent = z && TL.period ? short(TL.period, 24) : z ? "Zoomed · Period" : "Period"; }
+  const dl = $("#tl-date"); if (dl) { dl.hidden = head == null; dl.textContent = head == null ? "" : fmtDay(head); }
+  const fi = $("#tl-from"), ti = $("#tl-to");
+  if (fi && TL.rec0 != null) {
+    fi.min = ti.min = ymdT(TL.rec0); fi.max = ti.max = ymdT(Math.max(TL.rec1, dayStart(Date.now())));
+    if (document.activeElement !== fi) fi.value = ymdT(TL.in == null ? TL.rec0 : TL.in);
+    if (document.activeElement !== ti) ti.value = ymdT(TL.out == null ? TL.rec1 : TL.out - DAY);
+    $("#tl-from-r").disabled = TL.in == null; $("#tl-to-r").disabled = TL.out == null;
+    fi.closest(".tl-rng").classList.toggle("on", TL.in != null); ti.closest(".tl-rng").classList.toggle("on", TL.out != null);
+  }
   $("#tl-play").textContent = TL.playing ? "❚❚" : "▶";
   $("#tl-play").setAttribute("aria-label", TL.playing ? "Pause" : "Play the timeline");
   $("#tl-speed-l").textContent = TL_SPEEDS[TL.speed].label;
-  bar.querySelectorAll("[data-crop]").forEach((b) => b.setAttribute("aria-pressed", String(!!TL.crop && TL.crop.mode === b.dataset.crop)));
-  const hb = $("#tl-hidden");
-  const parts = [];
-  if (TL.crop && TL.hiddenCrop) parts.push(`${TL.hiddenCrop} hidden`);
-  if (TL.hiddenFuture) parts.push(`${TL.hiddenFuture} not yet`);
-  if (TL.crop && !TL.hiddenCrop) parts.unshift("Filter on · 0 hidden");
-  hb.hidden = !parts.length;
-  hb.textContent = parts.join(" · ") + (TL.crop ? " ✕" : "");
-  hb.disabled = !TL.crop;
-  hb.title = TL.crop ? "Clear the range filter and show everything" : "Items added after the playhead";
   const ob = $("#o-tlcrop");
   if (ob) { ob.hidden = !TL.crop; ob.textContent = `Timeline filter · ${TL.hiddenCrop} hidden`; ob.setAttribute("aria-pressed", "true"); }
   tlDraw();
@@ -4522,10 +4608,8 @@ function tlTick(ts) {
 }
 function tlSpeed(d) { TL.speed = clamp(TL.speed + d, 0, TL_SPEEDS.length - 1); syncTimelineUi(); }
 function tlCrop(mode) {
-  if (!mode || (TL.crop && TL.crop.mode === mode)) TL.crop = null;
-  else TL.crop = { mode, a: tlIn(), b: tlOut() };
-  store.set("tlCrop", TL.crop);
-  if (TL.crop) toast(mode === "hide" ? "Hid everything between the in and out points. Clear it with the ✕ on the timeline or under View options." : "Kept only what's between the in and out points. Clear it with the ✕ on the timeline or under View options.");
+  // kept for older callers: clearing it opens both ends again; "keep" uses the current in / out points
+  if (!mode) { tlSetRange(null, null); return; }
   tlApply();
 }
 // in/out points snap to weeks, or to single days once you've zoomed in far enough to see them
@@ -4597,6 +4681,7 @@ function tlUp(e) {
   if (TL.ptrs && TL.ptrs.size < 2) TL.pinch = null;
   if (TL.cv && TL.cv.style.cursor === "grabbing") TL.cv.style.cursor = "pointer";
   const D = TL.drag; TL.drag = null;
+  if (D && (D.kind === "in" || D.kind === "out") && D.moved) tlApply();
   if (D && (D.kind === "in" || D.kind === "out") && !D.moved) {
     TL.armed = TL.armed === D.kind ? null : D.kind; tlDraw();
     const which = TL.armed;
@@ -4609,8 +4694,8 @@ function tlDbl(e) {
   if (TL.lastTrack && performance.now() - TL.lastTrack.t < 600 && (hit.kind === "head" || hit.kind === "track")) {
     TL.head = TL.lastTrack.head0; TL.lastTrack = null; tlSetView(TL.t0, TL.t1); tlApply(); return;
   }
-  if (hit.kind === "in") { TL.in = null; store.set("tlIn", null); }
-  else if (hit.kind === "out") { TL.out = null; store.set("tlOut", null); }
+  if (hit.kind === "in") { tlSetRange(null, TL.out == null ? null : TL.out - DAY); return; }
+  else if (hit.kind === "out") { tlSetRange(TL.in, null); return; }
   else if (hit.kind === "head") TL.head = null;
   else if (hit.kind === "track") { tlSetView(TL.t0, TL.t1); return; }   // double-click the track: zoom back out to the whole timeline
   else return;
@@ -5316,10 +5401,10 @@ function refreshPreview() {
       G.renaming === id ? renameForm(gn) : null,
       ths.length ? mosaic(ths, 78) : null,
       kids.length ? h("span", { class: "mono-lbl" }, gn.kind === "core" ? "Branches and groups" : gn.kind === "realm" ? "Groups" : gn.kind === "group" ? "Categories" : "Topics") : null,
-      kids.length ? h("div", { class: "pv-subs" }, kids.slice(0, 18).map((k) => h("button", { type: "button", class: "cite", onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) }, h("span", { class: "dot", style: `background:${k.color}` }), short(k.title, 34)))) : null,
+      kids.length && gn.kind === "lens" ? rankList(kids) : kids.length ? h("div", { class: "pv-subs" }, kids.slice(0, 18).map((k) => h("button", { type: "button", class: "cite", onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) }, h("span", { class: "dot", style: `background:${k.color}` }), short(k.title, 34)))) : null,
       G.adding === id ? addForm(gn) : null,
       G.leveling === id ? levelForm(gn) : null,
-      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small primary", onclick: () => setView("table") }, "See all as a table") : null, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
+      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small primary", title: "Save this search as a topic that keeps collecting new matches", onclick: () => saveWatch(G.relate && G.relate.q) }, "☆ Save & watch") : null, gn.kind === "lens" ? h("button", { class: "btn small", onclick: () => setView("table") }, "See all as a table") : null, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
     box.hidden = false; placePreview(); return;
   }
   const n = st.notes.get(id);
@@ -5336,7 +5421,7 @@ function refreshPreview() {
     G.renaming === id ? renameForm(gn) : null,
     h("p", { class: "meta" }, [`by ${nameOf(n.author)}`, kids.length ? `${kids.length} sub-topics` : "", postCount(n) ? `${postCount(n)} sources` : "", deg ? `${deg} links` : ""].filter(Boolean).join(" · ")),
     ths.length ? mosaic(ths, 78) : null,
-    excerpt(n, 240) ? h("p", { class: "pv-x" }, excerpt(n, 240)) : null,
+    isWatch(n) ? watchCard(n) : excerpt(n, 240) ? h("p", { class: "pv-x" }, excerpt(n, 240)) : null,
     tagSummary(posts.length ? posts : G.posts.filter((p) => { let q = G.byId.get(p.parentId); while (q) { if (q.id === n.id) return true; q = G.byId.get(q.tp); } return false; })));
   if (kids.length) boxAppend(box, h("span", { class: "mono-lbl" }, "Sub-topics"), h("div", { class: "pv-subs" }, kids.sort((a, b) => postCount(b) - postCount(a)).map((k) => h("button", { type: "button", class: "cite", onclick: () => select(k.id) }, dot(k.cat), short(k.title, 34), h("span", { class: "meta" }, " " + postCount(k))))));
   const plist = posts.length ? posts : parsePosts(n.body).map((p) => ({ ...p, title: p.desc }));
@@ -5354,6 +5439,17 @@ function refreshPreview() {
     h("button", { class: "btn small ghost", onclick: () => centerOn(n.id) }, "Centre")));
   box.hidden = false;
   placePreview();
+}
+// search results, most relevant first, each with a bar for how closely it matches
+function rankList(kids) {
+  const sc = G.relate ? G.relate.notes : new Map(), top = Math.max(1e-6, ...kids.map((k) => sc.get(k.id) || 0));
+  const shown = kids.slice(0, 15);
+  return h("div", null, h("ol", { class: "pv-rank" }, shown.map((k, i) => {
+    const v = (sc.get(k.id) || 0) / top, tag = v >= 0.6 ? "Best match" : v >= 0.25 ? "Good match" : "Also mentions it";
+    return h("li", null, h("button", { type: "button", class: "pr-b", title: tag, onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) },
+      h("span", { class: "pr-n" }, String(i + 1)), h("span", { class: "dot", style: `background:${k.color}` }), h("span", { class: "pr-t" }, short(k.title, 44)),
+      h("span", { class: "pr-bar", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(6, Math.round(v * 100))}%` }))));
+  })), kids.length > shown.length ? h("p", { class: "meta" }, `+${kids.length - shown.length} more, less closely related. See all as a table.`) : null);
 }
 function placePreview() {
   const box = $("#preview");
@@ -5651,15 +5747,42 @@ function seNoteSet(q) {
 function relate(q, extra, aiNotes) {
   const r = seSearch(q, extra);
   if (!r.Q.groups.length) return null;
-  const notes = new Map(), posts = new Set(), pscore = new Map();
+  const notes = new Map(), posts = new Set(), pscore = new Map(), viaPosts = new Map();
   for (const [id, hit] of r.hits) {
     const d = SE.byId.get(id); if (!d) continue;
     if (d.type === "topic") { if (G.byId.has(id)) notes.set(id, (notes.get(id) || 0) + hit.score * 1.5); }
     else if (d.type === "post" || d.type === "dup") {
       if (G.postById && G.postById.has(id)) { posts.add(id); pscore.set(id, hit.score); }
-      if (G.byId.has(d.noteId)) notes.set(d.noteId, (notes.get(d.noteId) || 0) + hit.score * 0.4);
+      if (G.byId.has(d.noteId)) { if (!viaPosts.has(d.noteId)) viaPosts.set(d.noteId, []); viaPosts.get(d.noteId).push(hit.score); }
     }
   }
+  // a topic's matching posts count with diminishing returns (best one most), so a big topic with many loosely
+  // matching posts doesn't outrank the topic that is actually about it
+  for (const [id, sc] of viaPosts) { sc.sort((a, b) => b - a); const agg = sc.reduce((t, x, i) => t + x * Math.pow(0.55, i), 0); notes.set(id, (notes.get(id) || 0) + agg * 0.6); }
+  // the topic named like the search goes on top: the whole phrase in its title (spaces ignored, so "microdrama"
+  // finds "Micro Drama"), or every word of it; people and index pages that only list it are pushed down
+  const T = r.terms || seTerms(q), phrase = (T.pos.length ? T.pos : [String(q)]).map((x) => String(x).toLowerCase());
+  const compact = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const wordsOf = (x) => x.split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+  const titleFit = (id) => {
+    const n = G.byId.get(id); if (!n) return 1;
+    const t = String(n.title || "").toLowerCase(), ct = compact(t);
+    let m = 1;
+    for (const ph of phrase) {
+      const cp = compact(ph), ws = wordsOf(ph);
+      if (cp.length >= 3 && ct.includes(cp)) m *= ct === cp ? 3 : 2.4;
+      else if (ws.length && ws.every((w) => t.includes(w))) m *= 1.8;
+    }
+    const nt = st.notes.get(id) || {};
+    if (m === 1 && (nt.cat === "proj-team" || id === "ig-index" || /^ig-other/.test(id))) m = 0.35;
+    else if (m > 1 && nt.hub) m *= 1.25;   // the parent topic named like the search leads its own sub-topics
+    return m;
+  };
+  if (!T.neg.length && phrase.length === 1) {
+    const top0 = Math.max(1, ...notes.values()), cp = compact(phrase[0]);
+    if (cp.length >= 5) for (const n of G.nodes) if (n.kind === "note" && !notes.has(n.id) && compact(n.title).includes(cp)) notes.set(n.id, top0 * 0.5);
+  }
+  for (const [id, v] of notes) notes.set(id, v * titleFit(id));
   // with several terms or a left-out term, AI picks only lift what already matched
   const narrowed = !!(r.terms && (r.terms.pos.length > 1 || r.terms.neg.length));
   for (const id of aiNotes || []) if (G.byId.has(id) && (!narrowed || notes.has(id))) notes.set(id, (notes.get(id) || 0) + 6);
@@ -5748,6 +5871,7 @@ function syncControls() {
   if ($("#o-timeline")) $("#o-timeline").setAttribute("aria-pressed", String(TL.show));
   document.querySelectorAll(".seg [data-layout]").forEach((b) => b.setAttribute("aria-pressed", String(G.arrange === "free" && b.dataset.layout === G.layout)));
   document.querySelectorAll(".seg [data-arr]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.arr === G.arrange)));
+  { const hb = $("#deck-hint"), on = document.querySelector(`.seg [data-arr="${G.arrange}"]`); if (hb && on) hb.textContent = on.dataset.hint + (G.arrange === "free" ? "" : " · shake a topic to open it in line"); }
   updateStatus();
 }
 function setDim(d) {
@@ -5914,6 +6038,22 @@ function initGraph() {
     setDeck(!small.matches);
     dt.onclick = () => setDeck(deck.classList.contains("collapsed"));
     small.addEventListener && small.addEventListener("change", (m) => setDeck(!m.matches));
+  }
+  // simple by default: the everyday controls show, the rest wait behind "More options"
+  const adv = $("#deck-adv");
+  if (deck && adv) {
+    const setAdv = (on) => { deck.classList.toggle("adv-on", on); adv.setAttribute("aria-expanded", String(on)); adv.textContent = on ? "Fewer options ▴" : "More options ▾"; store.set("deckAdv", on); };
+    setAdv(!!store.get("deckAdv", false));
+    adv.onclick = () => setAdv(!deck.classList.contains("adv-on"));
+  }
+  // Tools: the less frequent actions in one menu
+  const tb = $("#b-tools"), tp = $("#tools-pop");
+  if (tb && tp) {
+    const setT = (on) => { tp.hidden = !on; tb.setAttribute("aria-expanded", String(on)); };
+    tb.onclick = (e) => { e.stopPropagation(); setT(tp.hidden); };
+    tp.addEventListener("click", () => setT(false));
+    document.addEventListener("click", (e) => { if (!tp.hidden && !tp.contains(e.target) && e.target !== tb) setT(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !tp.hidden) setT(false); });
   }
   syncControls();
 }
@@ -6273,6 +6413,7 @@ $("#who").addEventListener("change", (e) => { st.who = e.target.value; e.target.
 /* ---------- refresh ---------- */
 let rafPending = false;
 function refresh() {
+  if (typeof watchRefreshSoon === "function" && st.notes && [...st.notes.values()].some(isWatch)) watchRefreshSoon();
   if (rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
@@ -8085,7 +8226,7 @@ function syncHiddenNote() {
 }
 function showEverything() {
   st.filter.clear(); st.who = ""; const w = $("#who"); if (w) w.value = "";
-  TL.crop = null; store.set("tlCrop", null); TL.head = null;
+  TL.crop = null; store.set("tlCrop", null); TL.head = null; TL.in = TL.out = null; store.set("tlIn", null); store.set("tlOut", null);
   G.userHidden = new Set(); store.set("hiddenNodes", []);
   if (!G.showPosts) { G.showPosts = true; store.set("posts", true); }
   syncControls(); refresh(); setTimeout(() => { tlApply(); fitAll(); }, 60);
@@ -8093,7 +8234,7 @@ function showEverything() {
 }
 
 /* ---------- changes: a side list of what you changed this visit, and what the daily sync changed ---------- */
-var CHG = { open: false, auto: store.get("chgAuto", true), closed: false, n: 0 };
+var CHG = { open: false, auto: store.get("chgAuto2", false), closed: false, n: 0 };
 const hhmm = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 function chgNoteTitle(v) { return v ? short(squash(v.title || "Untitled"), 48) : "Untitled"; }
 function chgDetails(e) {
@@ -8159,7 +8300,7 @@ function renderChanges() {
     (e.detail || e.source) ? h("div", { class: "chg-d" }, [e.source, e.detail].filter(Boolean).map(String).join(" · ")) : null);
   p.replaceChildren(
     h("div", { class: "chg-head" }, h("h3", null, "Changes"),
-      h("label", { class: "chg-auto", title: "Open this list by itself whenever you change something" }, h("input", { type: "checkbox", checked: CHG.auto || null, onchange: (ev) => { CHG.auto = ev.target.checked; store.set("chgAuto", CHG.auto); } }), "Open on change"),
+      h("label", { class: "chg-auto", title: "Open this list by itself whenever you change something" }, h("input", { type: "checkbox", checked: CHG.auto || null, onchange: (ev) => { CHG.auto = ev.target.checked; store.set("chgAuto2", CHG.auto); } }), "Open on change"),
       h("button", { type: "button", class: "p3-x", "aria-label": "Close changes", title: "Close", onclick: () => openChanges() }, "×")),
     h("div", { class: "chg-body" },
       h("p", { class: "mono-lbl" }, "Your changes this visit"),
@@ -8167,6 +8308,64 @@ function renderChanges() {
       undone.length ? [h("p", { class: "mono-lbl" }, "Undone"), h("ol", { class: "chg-list" }, undone.map((e, i) => item(e, i, "undone")))] : null,
       h("p", { class: "mono-lbl" }, "From the daily sync" + (st.lastSync ? " · last run " + fmtDate(Date.parse(st.lastSync)) : "")),
       sync.length ? h("ol", { class: "chg-list" }, sync.map(syncItem)) : h("p", { class: "chg-empty" }, "No sync changes recorded yet.")));
+}
+
+/* ---------- watched searches: a search saved as a topic that keeps collecting what matches it ---------- */
+var WATCH_N = 12;
+function isWatch(n) { return !!(n && n.watch && n.watch.q); }
+function watchMatches(q) {
+  const rel = relate(q);
+  if (!rel) return [];
+  // only real matches: weak ones that just mention a word of it are left out
+  const ok = rel.top.filter((id) => { const n = st.notes.get(id); return n && !isWatch(n); });
+  const top = ok.length ? rel.notes.get(ok[0]) : 0;
+  return ok.filter((id) => rel.notes.get(id) >= top * 0.15).slice(0, WATCH_N);
+}
+const watchBody = (q) => `Watched search for “${q}”. New topics that match it are linked here as they are added, and the card marks them new until you have seen them.`;
+async function saveWatch(q) {
+  q = squash(q || ""); if (!q) return;
+  if (!st.writer) { toast("You need edit access to save a search", "err"); return; }
+  const ex = [...st.notes.values()].find((n) => isWatch(n) && n.watch.q.toLowerCase() === q.toLowerCase());
+  if (ex) { toast(`Already watching “${q}”`); select(ex.id); return; }
+  if (!catById("watch")) await putMeta({ ...(st.meta || {}), categories: [...cats(), { id: "watch", name: "Watched searches", group: "General", color: 30 }] });
+  const ids = watchMatches(q);
+  let id = "watch-" + q.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  while (st.notes.has(id)) id += "-2";
+  await putNote({ id, title: q.charAt(0).toUpperCase() + q.slice(1), cat: "watch", links: ids, body: watchBody(q), created: Date.now(), source: "Watched search", watch: { q, seen: ids, at: Date.now() } });
+  toast(`Watching “${q}”: ${ids.length} topics now. New ones will be linked to it as they come in.`);
+  setTimeout(() => { if (st.notes.has(id)) select(id); }, 120);
+}
+// after the notes change, each watched search picks up new matches (written only when its list actually changed)
+var watchT = 0;
+function watchRefreshSoon() { clearTimeout(watchT); watchT = setTimeout(watchRefresh, 1500); }
+async function watchRefresh() {
+  if (!st.writer) return;
+  for (const n of [...st.notes.values()]) {
+    if (!isWatch(n) || !canModify(n)) continue;
+    const ids = watchMatches(n.watch.q), cur = (n.links || []).join(",");
+    const keep = [...new Set([...ids, ...(n.links || []).filter((x) => st.notes.has(x))])].slice(0, WATCH_N * 2);
+    if (keep.join(",") === cur) continue;
+    const data = { ...n, links: keep, updated: Date.now() }; delete data.id; delete data.author; delete data.parent;
+    st.byAuthor.get(n.author)?.set(n.id, { ...data, id: n.id, author: n.author });
+    rebuildNotes(); refresh();
+    if (st.synced) { try { await serial("n:" + n.id, () => noteRef(n.author, n.id).set(data)); } catch (e) { dbFail(e); } }
+  }
+}
+async function watchSeen(id) {
+  const n = st.notes.get(id); if (!isWatch(n) || !canModify(n)) return;
+  await putNote({ ...n, watch: { ...n.watch, seen: [...(n.links || [])], at: Date.now() } });
+}
+function watchCard(n) {
+  const seen = new Set(n.watch.seen || []), list = (n.links || []).map((x) => st.notes.get(x)).filter(Boolean);
+  const fresh = list.filter((m) => !seen.has(m.id));
+  return h("div", { class: "pv-watch" },
+    h("p", { class: "meta" }, `Watching “${n.watch.q}” · ${list.length} topics${fresh.length ? ` · ${fresh.length} new` : ""}`),
+    list.length ? h("ol", { class: "pv-rank" }, [...fresh, ...list.filter((m) => seen.has(m.id))].slice(0, 15).map((m, i) => h("li", null,
+      h("button", { type: "button", class: "pr-b", onclick: () => select(m.id) }, h("span", { class: "pr-n" }, String(i + 1)), h("span", { class: "dot", style: `background:${colorHex(m.cat)}` }),
+        h("span", { class: "pr-t" }, short(m.title, 44)), seen.has(m.id) ? h("span") : h("span", { class: "pill new" }, "New"))))) : h("p", { class: "chg-empty" }, "Nothing matches yet. Matching topics will show up here as they are added."),
+    h("div", { class: "pv-actions" },
+      h("button", { class: "btn small primary", onclick: () => { const q = $("#q"); if (q) q.value = n.watch.q; st.query = n.watch.q; commitRelate(n.watch.q); } }, "Open the search"),
+      fresh.length && canModify(n) ? h("button", { class: "btn small", onclick: () => watchSeen(n.id) }, "Mark as seen") : null));
 }
 
 /* ---------- timeline periods: zoom to a period and save it ---------- */

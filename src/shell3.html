@@ -331,10 +331,14 @@ textarea{resize:vertical;min-height:120px;line-height:1.5}
       </div>
       <button class="btn primary" id="b-capture" title="Capture a thought (N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="t">Capture</span></button>
       <button class="btn" id="b-ask" data-ai title="Ask the brain (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span class="t">Ask</span></button>
-      <button class="btn" id="b-rewire" data-ai title="Let AI find connections across the notes shown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7 7l10 0M6.2 8l4.8 8M17.9 9l-4.8 7.2"/></svg><span class="t">Find links</span></button>
       <button class="btn" id="b-voice" title="Voice notes: record a conversation and turn it into a mind map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="t">Voice notes</span></button>
+      <div class="tools-w">
+      <button class="btn" id="b-tools" type="button" aria-expanded="false" aria-controls="tools-pop" title="Find links, recalibrate, import"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="t">Tools</span></button>
+      <div class="tools-pop hud" id="tools-pop" hidden role="menu">
+      <button class="btn" id="b-rewire" data-ai title="Let AI find connections across the notes shown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M7 7l10 0M6.2 8l4.8 8M17.9 9l-4.8 7.2"/></svg><span class="t">Find links</span></button>
       <button class="btn" id="b-recal" title="Recalibrate the map: tidy the layout and move topics that sit under the wrong branch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/><circle cx="12" cy="12" r="2.2"/></svg><span class="t">Recalibrate</span></button>
       <button class="btn" id="b-import" title="Import notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg><span class="t">Import</span></button>
+      </div></div>
     </div>
   </header>
 
@@ -347,28 +351,30 @@ textarea{resize:vertical;min-height:120px;line-height:1.5}
         <button class="deck-tgl" id="deck-tgl" type="button" aria-expanded="false" aria-controls="deck">View options</button>
         <div class="deck-row"><span class="mono-lbl deck-lbl">View</span>
           <div class="seg" role="group" aria-label="Dimension"><button id="m-2d" aria-pressed="true">2D</button><button id="m-3d" aria-pressed="false">3D</button></div>
-          <div class="seg" role="group" aria-label="Arrange"><button data-arr="free" aria-pressed="true" title="Free-flowing map">Free</button><button data-arr="pillars" aria-pressed="false" title="One column per main topic, side by side">Pillars</button><button data-arr="grid" aria-pressed="false" title="Topics in neat sectors">Grid</button><button data-arr="explode" aria-pressed="false" title="Spread every node out wide, each one kept near its main node">Explode</button></div>
+          <div class="seg" role="group" aria-label="Arrange"><button data-arr="free" aria-pressed="true" title="Free: a natural, free-flowing map" data-hint="Free: a natural, free-flowing map">Free</button><button data-arr="pillars" aria-pressed="false" title="Pillars: one column per main topic, side by side" data-hint="Pillars: one column per main topic, side by side">Pillars</button><button data-arr="grid" aria-pressed="false" title="Grid: topics lined up in neat sectors" data-hint="Grid: topics lined up in neat sectors">Grid</button><button data-arr="explode" aria-pressed="false" title="Explode: every node spread out wide around its main topic" data-hint="Explode: every node spread out wide around its main topic">Explode</button></div>
           <button class="tgl" id="o-spin" aria-pressed="true" hidden>Orbit</button>
         </div>
-        <div class="deck-row"><span class="mono-lbl deck-lbl">Layout</span>
+        <div class="deck-row adv"><span class="mono-lbl deck-lbl">Layout</span>
           <div class="seg" role="group" aria-label="Layout"><button data-layout="cluster" aria-pressed="true" title="Group nodes by category">Cluster</button><button data-layout="proximity" aria-pressed="false" title="Place linked nodes close together">Proximity</button><button data-layout="mixed" aria-pressed="false" title="Links first, with a loose pull towards each category">Mixed</button></div>
         </div>
-        <div class="deck-row"><span class="mono-lbl deck-lbl">Labels</span>
+        <div class="deck-row adv"><span class="mono-lbl deck-lbl">Labels</span>
           <button class="tgl" id="o-labauto" aria-pressed="true" title="Show more or less text automatically as you zoom">Auto</button>
           <input type="range" class="lab-range" id="o-lablvl" min="0" max="4" step="1" value="2" aria-label="How much text to show on the map" title="Drag for more or less text">
           <span class="lab-name" id="o-labname">Auto · + Key topics</span>
         </div>
         <div class="deck-row"><span class="mono-lbl deck-lbl">Show</span>
-          <button class="tgl" id="o-rel" aria-pressed="true" title="Show or hide the curved relation lines between topics">Relations</button>
-          <button class="tgl" id="o-ai" aria-pressed="true">AI links</button>
           <button class="tgl" id="o-posts" aria-pressed="true" title="Show every saved post around its topic">Posts</button>
-          <button class="tgl" id="o-thumbs" aria-pressed="true" title="Show post thumbnails on the map and in previews">Thumbnails</button>
-          <button class="tgl" id="o-timeline" aria-pressed="true" title="Show the timeline bar">Timeline</button>
-          <button class="tgl" id="o-xr" hidden title="Step into the map on Apple Vision Pro (or another headset): pinch to pick, pinch and drag to turn, two hands to resize and move">◎ Vision Pro</button>
-          <button class="tgl" id="o-gesture" aria-pressed="false" title="Control the map with hand gestures through your camera">✋ Gestures</button>
+          <button class="tgl" id="o-timeline" aria-pressed="true" title="Show the timeline bar with the From / To dates">Timeline</button>
+          <button class="tgl adv" id="o-rel" aria-pressed="true" title="Show or hide the curved relation lines between topics">Relations</button>
+          <button class="tgl adv" id="o-ai" aria-pressed="true" title="Show or hide the links Claude suggested">AI links</button>
+          <button class="tgl adv" id="o-thumbs" aria-pressed="true" title="Show post thumbnails on the map and in previews">Thumbnails</button>
+          <button class="tgl adv" id="o-xr" hidden title="Step into the map on Apple Vision Pro (or another headset): pinch to pick, pinch and drag to turn, two hands to resize and move">◎ Vision Pro</button>
+          <button class="tgl adv" id="o-gesture" aria-pressed="false" title="Control the map with hand gestures through your camera">✋ Gestures</button>
           <button class="tgl hid-btn" id="o-hidden" hidden title="Nodes you hid with the eye. Click to show them again.">Hidden</button>
-          <button class="tgl tl-filter" id="o-tlcrop" aria-pressed="true" hidden title="Some items are hidden by the timeline range filter. Click to show everything again.">Timeline filter</button>
+          <button class="tgl tl-filter" id="o-tlcrop" aria-pressed="true" hidden title="Some items are hidden by the From / To dates. Click to show everything again.">Timeline filter</button>
+          <button class="deck-adv" id="deck-adv" type="button" aria-expanded="false" title="Layout, labels, relations, thumbnails and gestures">More options ▾</button>
         </div>
+        <p class="deck-hint" id="deck-hint" aria-live="polite"></p>
       </div>
       <div class="zoomctl">
         <button id="z-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>

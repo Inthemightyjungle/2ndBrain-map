@@ -999,7 +999,9 @@ function render(t) {
     const hov = n.id === G.hover;
     let pop = 1;
     if (n._born) pop = 0.35 + 0.65 * (n._grow || 0);
-    const r = pop * Math.max(isPost ? 1.6 : 3, dR(n) * p.s * (isPost && (n.free || hov) ? 1.6 : 1)) * (hov && !isPost ? 1.04 : 1);
+    // in focus the opened topics keep a readable sphere however far out it is zoomed (expanding a level zooms out)
+    const minR = isPost ? 1.6 : inGroup && inGroup.has(n.id) ? (n.kind === "note" ? (n.hub ? 8 : 6.5) : 9.5) : 3;
+    const r = pop * Math.max(minR, dR(n) * p.s * (isPost && (n.free || hov) ? 1.6 : 1)) * (hov && !isPost ? 1.04 : 1);
     // during a search the rest of the map stays faintly visible underneath, so the search overlooks everything
     const a0 = (vis ? 1 : bgLayer ? 0.5 : near && !inGroup ? (isPost ? 0.03 : 0.06) : lensView ? (isPost ? 0.18 : 0.32) : 0.15) * da * fade(n);
     ctx.globalAlpha = a0;
@@ -1953,17 +1955,27 @@ function togglePull(id, relayout) {
   const slotOf = new Map();
   const postTarget = new Map();
   let rootPos = C;
-  const relArr = g.kind === "relate" ? G.arrange : null;
+  // in Pillars or Grid the opened topic lines up too (not the radial tree): a search keeps the chosen arrangement;
+  // a shaken topic gets one aligned column per branch, its sub-topics stacked under it
+  const isRel = g.kind === "relate";
+  const relArr = (G.arrange === "grid" || G.arrange === "pillars") && (isRel || g.members.length) ? (isRel ? G.arrange : "pillars") : null;
   for (const m of G.nodes) { m._route = m._rsrc = m._labCap = undefined; }
   let lensBus = 0;   // set when the search is laid out as pillars / grid
   if (relArr === "pillars" || relArr === "grid") {
     // the search follows the map's arrangement. Every matched topic is a "card": the topic, its label, and its posts
     // in a small grid under it. Cards are sized from their label and post count, so nothing can overlap.
     // Pillars: one column per main group (tall ones split side by side). Grid: equal cells, ordered by group.
-    const gi0 = (m) => { const k = GROUP_ORDER.indexOf(m.grp); return k < 0 ? 99 : k; };
     // keep the search's own hierarchy: sub-topics follow their parent topic (and stay in its pillar)
     const inM = new Set(g.members.map((m) => m.id)), byM = new Map(g.members.map((m) => [m.id, m]));
     const parOf = (m) => (m.tp && m.tp !== m.id && inM.has(m.tp) ? m.tp : null);
+    // a search is grouped by main topic; a shaken topic by its own branches, biggest first
+    const branchIdx = new Map();
+    if (!isRel) {
+      const kids0 = new Map(); for (const m of g.members) { const q = parOf(m); if (q) kids0.set(q, (kids0.get(q) || 0) + 1); }
+      g.members.filter((m) => !parOf(m)).map((m, i) => ({ m, i, w: (kids0.get(m.id) || 0) * 4 + own.get(m.id).length }))
+        .sort((a, b) => GROUP_ORDER.indexOf(a.m.grp) - GROUP_ORDER.indexOf(b.m.grp) || b.w - a.w || a.i - b.i).forEach((e, k) => branchIdx.set(e.m.id, k));
+    }
+    const gi0 = (m) => { if (!isRel) return branchIdx.has(m.id) ? branchIdx.get(m.id) : 999; const k = GROUP_ORDER.indexOf(m.grp); return k < 0 ? 99 : k; };
     const kidsM = new Map();
     for (const m of g.members) { const q = parOf(m); if (q) { if (!kidsM.has(q)) kidsM.set(q, []); kidsM.get(q).push(m); } }
     const depthOf = new Map(), rootOf = new Map(), ms = [];
@@ -1976,7 +1988,7 @@ function togglePull(id, relayout) {
     // (labels in a crowded layout are shortened so every column fits on screen side by side)
     let cap = 33;
     const labPx = (m) => Math.min(cap, String(m.title || "").length) * 7.4 + 16;
-    const TOP = 230, GX_ = 46, GY = 34;
+    let TOP = 230; const GX_ = 46, GY = 34;
     lensBus = TOP * 0.5;
     const order = [...new Set(ms.map(gi))].sort((a, b) => a - b);
     const SW = Math.max(600, G.W - 90);
@@ -1990,6 +2002,7 @@ function togglePull(id, relayout) {
     let card, place, totW = 1, totH = 1, kz = 0.5;
     const layout = (k) => {
       totW = 1; totH = 1;
+      TOP = Math.max(230, 120 / k);   // room for the parent's box and label, which are drawn at a fixed screen size
       card = new Map(ms.map((m) => {
         const n = own.get(m.id).length, w = Math.max(labPx(m) / k + 16, 2 * m.r + 70, Math.min(n, 6) * SP + 26);
         const cc = Math.max(1, Math.min(n || 1, Math.floor((w - 18) / SP))), rows = n ? Math.ceil(n / cc) : 0;
@@ -2735,6 +2748,7 @@ function tlDates() {
   if (!isFinite(lo)) lo = now - 8 * WEEK;
   // far right = the latest entry (or today), plus a short look-ahead for upcoming deadlines; later ones gather at the edge
   TL.t0 = weekStart(lo); TL.t1 = weekStart(hi) + 13 * WEEK;
+  TL.rec0 = dayStart(lo); TL.rec1 = dayStart(hi);   // earliest and latest record: what the From / To resets go back to
   TL.later = TL.marks.filter((m) => m.t >= TL.t1).sort((a, b) => a.t - b.t);
   // entries per week (for the activity strip)
   const nW = Math.max(1, Math.round((TL.t1 - TL.t0) / WEEK));
@@ -2755,6 +2769,9 @@ const tlOut = () => (TL.out == null ? TL.t1 : TL.out);
 function cropHit(t) { const c = TL.crop; if (!c) return false; return c.mode === "hide" ? t >= c.a && t < c.b : t < c.a || t >= c.b; }
 // decide what is hidden: not yet born (after the playhead) or cut by the range filter
 function tlApply() {
+  // the range filter is simply the From / To dates
+  TL.crop = TL.in == null && TL.out == null ? null : { mode: "keep", a: tlIn(), b: tlOut() };
+  store.set("tlCrop", TL.crop);
   const head = TL.head == null ? Infinity : TL.head;
   const now = performance.now();
   let hc = 0, hf = 0, born = 0;
@@ -2791,6 +2808,30 @@ function tlApply() {
   syncTimelineUi();
   kick();
 }
+// From / To: a date at each end of the timeline. The map shows what was added between them; each ↺ puts its end
+// back to the earliest / latest record. Dragging the in and out handles on the strip moves the same two dates.
+function rangeField(side) {
+  const from = side === "from";
+  const inp = h("input", { type: "date", class: "tl-dt", id: "tl-" + side, "aria-label": from ? "Show from" : "Show to",
+    onchange: () => { const t = fromYmdT(inp.value); if (from) tlSetRange(t, TL.out == null ? null : TL.out - DAY); else tlSetRange(TL.in, t); } });
+  const rst = h("button", { type: "button", class: "tl-rst", id: "tl-" + side + "-r", "aria-label": from ? "Reset to the earliest record" : "Reset to the latest record",
+    title: from ? "Back to the earliest record" : "Back to the latest record", onclick: () => (from ? tlSetRange(null, TL.out == null ? null : TL.out - DAY) : tlSetRange(TL.in, null)) }, "↺");
+  return h("div", { class: "tl-rng tl-" + side }, h("span", { class: "tl-rl" }, from ? "From" : "To"), inp, rst);
+}
+const fromYmdT = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || "")); return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null; };
+const ymdT = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// a = first day shown, b = last day shown (inclusive); null = that end is open (earliest / latest record)
+function tlSetRange(a, b) {
+  const A = a == null || a <= TL.rec0 ? null : dayStart(a);
+  const B = b == null || b >= TL.rec1 ? null : dayStart(b) + DAY;
+  if (A != null && B != null && B <= A) { toast("The From date has to be before the To date", "err"); syncTimelineUi(); return; }
+  TL.in = A; TL.out = B; store.set("tlIn", A); store.set("tlOut", B);
+  TL.period = null;
+  // the strip zooms to the chosen dates (with a little room either side) so the range is easy to read
+  if (A == null && B == null) tlSetView(TL.t0, TL.t1);
+  else { const a0 = A ?? TL.t0, b0 = B ?? TL.t1, pad = Math.max(DAY, (b0 - a0) * 0.04); tlSetView(a0 - pad, b0 + pad); }
+  tlApply();
+}
 function tlInit() {
   const wrap = G.wrap;
   const speedLbl = h("span", { class: "tl-speed-l", id: "tl-speed-l" }, TL_SPEEDS[TL.speed].label);
@@ -2802,14 +2843,9 @@ function tlInit() {
       h("div", { class: "tl-speed", role: "group", "aria-label": "Playback speed" },
         h("button", { type: "button", class: "tl-sp", "aria-label": "Slower", title: "Slower", onclick: () => tlSpeed(-1) }, "−"), speedLbl,
         h("button", { type: "button", class: "tl-sp", "aria-label": "Faster", title: "Faster", onclick: () => tlSpeed(1) }, "+"))),
-    h("div", { class: "tl-track" }, cv, tip),
-    h("div", { class: "tl-side" },
-      h("span", { class: "tl-date", id: "tl-date" }),
-      h("button", { type: "button", class: "btn small tl-per", id: "tl-per", "aria-expanded": "false", title: "Zoom the timeline to a period, and save periods to come back to", onclick: () => tlPeriodPop() }, "Period"),
-      h("div", { class: "seg small tl-crop", role: "group", "aria-label": "Range filter" },
-        h("button", { type: "button", "data-crop": "hide", title: "Hide everything between the in and out points", onclick: () => tlCrop("hide") }, h("span", { class: "l-long" }, "Hide range"), h("span", { class: "l-short" }, "Hide")),
-        h("button", { type: "button", "data-crop": "keep", title: "Keep only what is between the in and out points", onclick: () => tlCrop("keep") }, h("span", { class: "l-long" }, "Keep range"), h("span", { class: "l-short" }, "Keep"))),
-      h("button", { type: "button", class: "tl-hidden", id: "tl-hidden", hidden: "", title: "Show everything again", onclick: () => tlCrop(null) })));
+    rangeField("from"),
+    h("div", { class: "tl-track" }, cv, tip, h("span", { class: "tl-date", id: "tl-date", hidden: "" })),
+    rangeField("to"));
   wrap.append(bar);
   TL.cv = cv; TL.ctx = cv.getContext("2d"); TL.tip = tip;
   if (window.ResizeObserver) new ResizeObserver(() => tlDraw()).observe(cv);
@@ -2990,21 +3026,18 @@ function tlDraw() {
 function syncTimelineUi() {
   const bar = $("#timeline"); if (!bar) return;
   const head = TL.head == null ? null : TL.head;
-  $("#tl-date").textContent = head == null ? "Latest" : fmtDay(head);
-  const pb = $("#tl-per"); if (pb) { const z = TL.v0 != null || TL.v1 != null; if (!z) TL.period = null; pb.classList.toggle("on", z); pb.textContent = z && TL.period ? short(TL.period, 24) : z ? "Zoomed · Period" : "Period"; }
+  const dl = $("#tl-date"); if (dl) { dl.hidden = head == null; dl.textContent = head == null ? "" : fmtDay(head); }
+  const fi = $("#tl-from"), ti = $("#tl-to");
+  if (fi && TL.rec0 != null) {
+    fi.min = ti.min = ymdT(TL.rec0); fi.max = ti.max = ymdT(Math.max(TL.rec1, dayStart(Date.now())));
+    if (document.activeElement !== fi) fi.value = ymdT(TL.in == null ? TL.rec0 : TL.in);
+    if (document.activeElement !== ti) ti.value = ymdT(TL.out == null ? TL.rec1 : TL.out - DAY);
+    $("#tl-from-r").disabled = TL.in == null; $("#tl-to-r").disabled = TL.out == null;
+    fi.closest(".tl-rng").classList.toggle("on", TL.in != null); ti.closest(".tl-rng").classList.toggle("on", TL.out != null);
+  }
   $("#tl-play").textContent = TL.playing ? "❚❚" : "▶";
   $("#tl-play").setAttribute("aria-label", TL.playing ? "Pause" : "Play the timeline");
   $("#tl-speed-l").textContent = TL_SPEEDS[TL.speed].label;
-  bar.querySelectorAll("[data-crop]").forEach((b) => b.setAttribute("aria-pressed", String(!!TL.crop && TL.crop.mode === b.dataset.crop)));
-  const hb = $("#tl-hidden");
-  const parts = [];
-  if (TL.crop && TL.hiddenCrop) parts.push(`${TL.hiddenCrop} hidden`);
-  if (TL.hiddenFuture) parts.push(`${TL.hiddenFuture} not yet`);
-  if (TL.crop && !TL.hiddenCrop) parts.unshift("Filter on · 0 hidden");
-  hb.hidden = !parts.length;
-  hb.textContent = parts.join(" · ") + (TL.crop ? " ✕" : "");
-  hb.disabled = !TL.crop;
-  hb.title = TL.crop ? "Clear the range filter and show everything" : "Items added after the playhead";
   const ob = $("#o-tlcrop");
   if (ob) { ob.hidden = !TL.crop; ob.textContent = `Timeline filter · ${TL.hiddenCrop} hidden`; ob.setAttribute("aria-pressed", "true"); }
   tlDraw();
@@ -3035,10 +3068,8 @@ function tlTick(ts) {
 }
 function tlSpeed(d) { TL.speed = clamp(TL.speed + d, 0, TL_SPEEDS.length - 1); syncTimelineUi(); }
 function tlCrop(mode) {
-  if (!mode || (TL.crop && TL.crop.mode === mode)) TL.crop = null;
-  else TL.crop = { mode, a: tlIn(), b: tlOut() };
-  store.set("tlCrop", TL.crop);
-  if (TL.crop) toast(mode === "hide" ? "Hid everything between the in and out points. Clear it with the ✕ on the timeline or under View options." : "Kept only what's between the in and out points. Clear it with the ✕ on the timeline or under View options.");
+  // kept for older callers: clearing it opens both ends again; "keep" uses the current in / out points
+  if (!mode) { tlSetRange(null, null); return; }
   tlApply();
 }
 // in/out points snap to weeks, or to single days once you've zoomed in far enough to see them
@@ -3110,6 +3141,7 @@ function tlUp(e) {
   if (TL.ptrs && TL.ptrs.size < 2) TL.pinch = null;
   if (TL.cv && TL.cv.style.cursor === "grabbing") TL.cv.style.cursor = "pointer";
   const D = TL.drag; TL.drag = null;
+  if (D && (D.kind === "in" || D.kind === "out") && D.moved) tlApply();
   if (D && (D.kind === "in" || D.kind === "out") && !D.moved) {
     TL.armed = TL.armed === D.kind ? null : D.kind; tlDraw();
     const which = TL.armed;
@@ -3122,8 +3154,8 @@ function tlDbl(e) {
   if (TL.lastTrack && performance.now() - TL.lastTrack.t < 600 && (hit.kind === "head" || hit.kind === "track")) {
     TL.head = TL.lastTrack.head0; TL.lastTrack = null; tlSetView(TL.t0, TL.t1); tlApply(); return;
   }
-  if (hit.kind === "in") { TL.in = null; store.set("tlIn", null); }
-  else if (hit.kind === "out") { TL.out = null; store.set("tlOut", null); }
+  if (hit.kind === "in") { tlSetRange(null, TL.out == null ? null : TL.out - DAY); return; }
+  else if (hit.kind === "out") { tlSetRange(TL.in, null); return; }
   else if (hit.kind === "head") TL.head = null;
   else if (hit.kind === "track") { tlSetView(TL.t0, TL.t1); return; }   // double-click the track: zoom back out to the whole timeline
   else return;
@@ -3829,10 +3861,10 @@ function refreshPreview() {
       G.renaming === id ? renameForm(gn) : null,
       ths.length ? mosaic(ths, 78) : null,
       kids.length ? h("span", { class: "mono-lbl" }, gn.kind === "core" ? "Branches and groups" : gn.kind === "realm" ? "Groups" : gn.kind === "group" ? "Categories" : "Topics") : null,
-      kids.length ? h("div", { class: "pv-subs" }, kids.slice(0, 18).map((k) => h("button", { type: "button", class: "cite", onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) }, h("span", { class: "dot", style: `background:${k.color}` }), short(k.title, 34)))) : null,
+      kids.length && gn.kind === "lens" ? rankList(kids) : kids.length ? h("div", { class: "pv-subs" }, kids.slice(0, 18).map((k) => h("button", { type: "button", class: "cite", onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) }, h("span", { class: "dot", style: `background:${k.color}` }), short(k.title, 34)))) : null,
       G.adding === id ? addForm(gn) : null,
       G.leveling === id ? levelForm(gn) : null,
-      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small primary", onclick: () => setView("table") }, "See all as a table") : null, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
+      h("div", { class: "pv-actions" }, pullBtn, gn.kind === "lens" ? h("button", { class: "btn small primary", title: "Save this search as a topic that keeps collecting new matches", onclick: () => saveWatch(G.relate && G.relate.q) }, "☆ Save & watch") : null, gn.kind === "lens" ? h("button", { class: "btn small", onclick: () => setView("table") }, "See all as a table") : null, gn.kind === "lens" ? h("button", { class: "btn small ghost", onclick: clearRelate }, "Clear") : null, G.renaming === id ? null : renameBtn(id), addBtn(id), levelBtn(id), pinBtn(id), removeBtn(id), h("button", { class: "btn small ghost", onclick: () => centerOn(id) }, "Centre")));
     box.hidden = false; placePreview(); return;
   }
   const n = st.notes.get(id);
@@ -3849,7 +3881,7 @@ function refreshPreview() {
     G.renaming === id ? renameForm(gn) : null,
     h("p", { class: "meta" }, [`by ${nameOf(n.author)}`, kids.length ? `${kids.length} sub-topics` : "", postCount(n) ? `${postCount(n)} sources` : "", deg ? `${deg} links` : ""].filter(Boolean).join(" · ")),
     ths.length ? mosaic(ths, 78) : null,
-    excerpt(n, 240) ? h("p", { class: "pv-x" }, excerpt(n, 240)) : null,
+    isWatch(n) ? watchCard(n) : excerpt(n, 240) ? h("p", { class: "pv-x" }, excerpt(n, 240)) : null,
     tagSummary(posts.length ? posts : G.posts.filter((p) => { let q = G.byId.get(p.parentId); while (q) { if (q.id === n.id) return true; q = G.byId.get(q.tp); } return false; })));
   if (kids.length) boxAppend(box, h("span", { class: "mono-lbl" }, "Sub-topics"), h("div", { class: "pv-subs" }, kids.sort((a, b) => postCount(b) - postCount(a)).map((k) => h("button", { type: "button", class: "cite", onclick: () => select(k.id) }, dot(k.cat), short(k.title, 34), h("span", { class: "meta" }, " " + postCount(k))))));
   const plist = posts.length ? posts : parsePosts(n.body).map((p) => ({ ...p, title: p.desc }));
@@ -3867,6 +3899,17 @@ function refreshPreview() {
     h("button", { class: "btn small ghost", onclick: () => centerOn(n.id) }, "Centre")));
   box.hidden = false;
   placePreview();
+}
+// search results, most relevant first, each with a bar for how closely it matches
+function rankList(kids) {
+  const sc = G.relate ? G.relate.notes : new Map(), top = Math.max(1e-6, ...kids.map((k) => sc.get(k.id) || 0));
+  const shown = kids.slice(0, 15);
+  return h("div", null, h("ol", { class: "pv-rank" }, shown.map((k, i) => {
+    const v = (sc.get(k.id) || 0) / top, tag = v >= 0.6 ? "Best match" : v >= 0.25 ? "Good match" : "Also mentions it";
+    return h("li", null, h("button", { type: "button", class: "pr-b", title: tag, onclick: () => (k.kind === "note" ? select(k.id) : showPreview(k.id)) },
+      h("span", { class: "pr-n" }, String(i + 1)), h("span", { class: "dot", style: `background:${k.color}` }), h("span", { class: "pr-t" }, short(k.title, 44)),
+      h("span", { class: "pr-bar", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(6, Math.round(v * 100))}%` }))));
+  })), kids.length > shown.length ? h("p", { class: "meta" }, `+${kids.length - shown.length} more, less closely related. See all as a table.`) : null);
 }
 function placePreview() {
   const box = $("#preview");
@@ -4164,15 +4207,42 @@ function seNoteSet(q) {
 function relate(q, extra, aiNotes) {
   const r = seSearch(q, extra);
   if (!r.Q.groups.length) return null;
-  const notes = new Map(), posts = new Set(), pscore = new Map();
+  const notes = new Map(), posts = new Set(), pscore = new Map(), viaPosts = new Map();
   for (const [id, hit] of r.hits) {
     const d = SE.byId.get(id); if (!d) continue;
     if (d.type === "topic") { if (G.byId.has(id)) notes.set(id, (notes.get(id) || 0) + hit.score * 1.5); }
     else if (d.type === "post" || d.type === "dup") {
       if (G.postById && G.postById.has(id)) { posts.add(id); pscore.set(id, hit.score); }
-      if (G.byId.has(d.noteId)) notes.set(d.noteId, (notes.get(d.noteId) || 0) + hit.score * 0.4);
+      if (G.byId.has(d.noteId)) { if (!viaPosts.has(d.noteId)) viaPosts.set(d.noteId, []); viaPosts.get(d.noteId).push(hit.score); }
     }
   }
+  // a topic's matching posts count with diminishing returns (best one most), so a big topic with many loosely
+  // matching posts doesn't outrank the topic that is actually about it
+  for (const [id, sc] of viaPosts) { sc.sort((a, b) => b - a); const agg = sc.reduce((t, x, i) => t + x * Math.pow(0.55, i), 0); notes.set(id, (notes.get(id) || 0) + agg * 0.6); }
+  // the topic named like the search goes on top: the whole phrase in its title (spaces ignored, so "microdrama"
+  // finds "Micro Drama"), or every word of it; people and index pages that only list it are pushed down
+  const T = r.terms || seTerms(q), phrase = (T.pos.length ? T.pos : [String(q)]).map((x) => String(x).toLowerCase());
+  const compact = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const wordsOf = (x) => x.split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+  const titleFit = (id) => {
+    const n = G.byId.get(id); if (!n) return 1;
+    const t = String(n.title || "").toLowerCase(), ct = compact(t);
+    let m = 1;
+    for (const ph of phrase) {
+      const cp = compact(ph), ws = wordsOf(ph);
+      if (cp.length >= 3 && ct.includes(cp)) m *= ct === cp ? 3 : 2.4;
+      else if (ws.length && ws.every((w) => t.includes(w))) m *= 1.8;
+    }
+    const nt = st.notes.get(id) || {};
+    if (m === 1 && (nt.cat === "proj-team" || id === "ig-index" || /^ig-other/.test(id))) m = 0.35;
+    else if (m > 1 && nt.hub) m *= 1.25;   // the parent topic named like the search leads its own sub-topics
+    return m;
+  };
+  if (!T.neg.length && phrase.length === 1) {
+    const top0 = Math.max(1, ...notes.values()), cp = compact(phrase[0]);
+    if (cp.length >= 5) for (const n of G.nodes) if (n.kind === "note" && !notes.has(n.id) && compact(n.title).includes(cp)) notes.set(n.id, top0 * 0.5);
+  }
+  for (const [id, v] of notes) notes.set(id, v * titleFit(id));
   // with several terms or a left-out term, AI picks only lift what already matched
   const narrowed = !!(r.terms && (r.terms.pos.length > 1 || r.terms.neg.length));
   for (const id of aiNotes || []) if (G.byId.has(id) && (!narrowed || notes.has(id))) notes.set(id, (notes.get(id) || 0) + 6);
@@ -4261,6 +4331,7 @@ function syncControls() {
   if ($("#o-timeline")) $("#o-timeline").setAttribute("aria-pressed", String(TL.show));
   document.querySelectorAll(".seg [data-layout]").forEach((b) => b.setAttribute("aria-pressed", String(G.arrange === "free" && b.dataset.layout === G.layout)));
   document.querySelectorAll(".seg [data-arr]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.arr === G.arrange)));
+  { const hb = $("#deck-hint"), on = document.querySelector(`.seg [data-arr="${G.arrange}"]`); if (hb && on) hb.textContent = on.dataset.hint + (G.arrange === "free" ? "" : " · shake a topic to open it in line"); }
   updateStatus();
 }
 function setDim(d) {
@@ -4427,6 +4498,22 @@ function initGraph() {
     setDeck(!small.matches);
     dt.onclick = () => setDeck(deck.classList.contains("collapsed"));
     small.addEventListener && small.addEventListener("change", (m) => setDeck(!m.matches));
+  }
+  // simple by default: the everyday controls show, the rest wait behind "More options"
+  const adv = $("#deck-adv");
+  if (deck && adv) {
+    const setAdv = (on) => { deck.classList.toggle("adv-on", on); adv.setAttribute("aria-expanded", String(on)); adv.textContent = on ? "Fewer options ▴" : "More options ▾"; store.set("deckAdv", on); };
+    setAdv(!!store.get("deckAdv", false));
+    adv.onclick = () => setAdv(!deck.classList.contains("adv-on"));
+  }
+  // Tools: the less frequent actions in one menu
+  const tb = $("#b-tools"), tp = $("#tools-pop");
+  if (tb && tp) {
+    const setT = (on) => { tp.hidden = !on; tb.setAttribute("aria-expanded", String(on)); };
+    tb.onclick = (e) => { e.stopPropagation(); setT(tp.hidden); };
+    tp.addEventListener("click", () => setT(false));
+    document.addEventListener("click", (e) => { if (!tp.hidden && !tp.contains(e.target) && e.target !== tb) setT(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !tp.hidden) setT(false); });
   }
   syncControls();
 }
