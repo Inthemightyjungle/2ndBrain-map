@@ -919,3 +919,4 @@ body.locked .app{visibility:hidden}
 .tools-pop[hidden]{display:none}
 .tools-pop .btn{justify-content:flex-start;width:100%}
 .tools-pop .btn .t{display:inline!important}
+.empty{background:rgba(8,14,24,.9);border:1px solid #233d50;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.5)}

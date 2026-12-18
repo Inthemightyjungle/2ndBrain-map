@@ -5407,6 +5407,23 @@ function capture() {
   }
   plainCapture(raw);
 }
+// a note saved without a category: Claude files it under the category it fits best, like the rest of the map
+async function aiFileNote(id) {
+  const n = st.notes.get(id); if (!n || n.cat || !st.ai) return;
+  const list = cats().map((c) => `${c.id} | ${c.name} | ${c.group || "General"}`).join("\n");
+  const res = await st.ai.json(`File this note into the one category it fits best.
+
+CATEGORIES (id | name | group)
+${list}
+
+NOTE
+${n.title}
+${String(n.body || "").slice(0, 800)}
+
+Reply with only JSON: {"cat":"<category id>"}, or {"cat":""} when nothing fits.`, { modelTier: "quick" });
+  const c = res && typeof res.cat === "string" ? res.cat : "", cur = st.notes.get(id);
+  if (c && catById(c) && cur && !cur.cat) { await putNote({ ...cur, cat: c }); toast(`Filed "${short(cur.title, 30)}" under ${catName(c)}`); }
+}
 function plainCapture(raw) {
   const lines = raw.split("\n");
   let title = lines[0].replace(/^#+\s*/, "").trim();
@@ -5417,6 +5434,7 @@ function plainCapture(raw) {
   putNote({ id, author: st.me, title, body, cat, links: [], created: Date.now() });
   $("#cap-text").value = "";
   toast(`Saved "${short(title, 40)}"`);
+  if (!cat && st.ai) aiFileNote(id).catch(() => {});
   st.selected = id;
   setTimeout(() => { applyHighlight(); pulse(id); }, 120);
   queueAutoLink(id);
@@ -6934,8 +6952,8 @@ function renderOverlay() {
   if (st.loadErr === "denied") { o.replaceChildren(h("div", { class: "empty" }, h("h2", null, "These notes aren't shared with you"), h("p", null, "Ask the owner of this brain to share it with you."))); return; }
   if (st.loadErr) { o.replaceChildren(overlayMsg("Your notes are taking too long to load", "The connection is slow or dropped. Try again, or reload the page.")); return; }
   o.replaceChildren(h("div", { class: "empty" },
-    h("h2", null, "The company brain is empty"),
-    h("p", null, "Every note anyone adds becomes a neuron. Links people add, and links Claude finds, connect them across the whole team."),
+    h("h2", null, "This 2nd Brain is empty"),
+    h("p", null, "Every note or link anyone adds becomes a node on the map. Claude files each one under the topic it fits and links it to related notes, so the whole team's input is organised in one place."),
     st.writer ? h("div", { class: "row" },
       h("button", { class: "btn primary", onclick: () => openDrawer("capture") }, "Capture a thought"),
       h("button", { class: "btn", onclick: () => openDrawer("import") }, "Import notes")) : null));
