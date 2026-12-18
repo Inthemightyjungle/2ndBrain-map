@@ -477,7 +477,7 @@ function computeAnchors() {
   const groups = new Map();
   for (const ck of catW.keys()) { const g = grpOfCk(ck); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(ck); }
   const D3 = G.dim === 3;
-  const Rc = (ck) => 34 + Math.sqrt(catW.get(ck)) * 1.08;
+  const Rc = (ck) => 40 + Math.sqrt(catW.get(ck)) * 1.45;   // room for each sub-topic's notes to spread out
   const Rg = (g) => { const cs = groups.get(g); return cs.length === 1 ? Rc(cs[0]) + 30 : Math.sqrt(cs.reduce((s, c) => s + Rc(c) ** 2, 0)) * 1.32 + 30; };
   const keys = GROUP_ORDER.filter((g) => groups.has(g));
   // inspiration (left half) and the actual work and research (right half) sit on opposite sides of the core
@@ -511,6 +511,10 @@ function computeAnchors() {
     relaxCircles(gs, 40);
     // main topics sit about as far from Capability Development as their sub-topics sit from them
     for (const a of gs) if (!a.fixed) { a.x *= GRP_PULL; a.y *= GRP_PULL; a.z *= GRP_PULL; }
+    // then let neighbouring main topics push apart just enough that their clusters don't run into each other
+    for (const a of gs) { a.r0 = a.r; if (!a.fixed) a.r *= 0.78; }
+    relaxCircles(gs, 80);
+    for (const a of gs) a.r = a.r0;
     for (const a of gs) if (a.g !== "_core") m.set("grp:" + a.g, { x: a.x, y: a.y, z: a.z, r: a.r });
     // the Inspirations hub sits between the core and its groups
     const ra = gs.filter((a) => REALM_SET.has(a.g));
@@ -533,6 +537,11 @@ function computeAnchors() {
   // main topics sit about as far from Capability Development as their sub-topics sit from them
   for (const a of gs) { a.x *= GRP_PULL; a.y *= GRP_PULL; a.z *= GRP_PULL; }
   RC.x *= GRP_PULL; RC.y *= GRP_PULL; RC.z *= GRP_PULL;
+  // then let neighbouring main topics push apart just enough that their clusters don't run into each other
+  for (const a of gs) { a.r0 = a.r; if (!a.fixed) a.r *= 0.78; }
+  relaxCircles(gs, 80);
+  for (const a of gs) a.r = a.r0;
+  { const h = gs.find((a) => a.g === "_realm"); if (h) { RC.x = h.x; RC.y = h.y; RC.z = h.z; } }
   for (const a of gs) if (a.g !== "_core" && a.g !== "_realm") m.set("grp:" + a.g, { x: a.x, y: a.y, z: a.z, r: a.r });
   if (rKeys.length) m.set(REALM_ID, { ...RC, r: 90 });
   }
@@ -568,6 +577,24 @@ function computeAnchors() {
   for (const a of gs) if (a.g !== "_core" && a.g !== "_realm") fixedC.push({ r: 46, x: a.x, y: a.y, z: a.z, fixed: true });
   relaxCircles([...fixedC, ...allCats], 80);
   for (const c of allCats) m.set("cat:" + c.ck, { x: c.x, y: c.y, z: c.z, r: c.r });
+  // each sub-topic's notes get evenly spaced home spots around it (a sunflower disc in 2D, a ball in 3D), so a big
+  // sub-topic spreads out evenly instead of bunching into a tight knot; bigger topics sit nearer the middle
+  const byCat = new Map();
+  for (const n of G.nodes) if (n.kind === "note" && n.tp === "cat:" + n.ck) { if (!byCat.has(n.ck)) byCat.set(n.ck, []); byCat.get(n.ck).push(n); }
+  for (const [ck, ns] of byCat) {
+    ns.sort((a, b) => (b.rr || 0) - (a.rr || 0) || String(a.id).localeCompare(String(b.id)));
+    const sp = 2 * ns.reduce((t, n) => t + (n.rr || n.r || 8), 0) / ns.length + 26;
+    ns.forEach((n, i) => {
+      if (ns.length === 1) { m.set("slot:" + n.id, { dx: 0, dy: 0, dz: 0 }); return; }
+      if (D3) {
+        const rr = sp * 0.95 * Math.cbrt(i + 0.6), y = 1 - (2 * (i + 0.5)) / ns.length, rad = Math.sqrt(Math.max(0, 1 - y * y)), ph = i * 2.399963;
+        m.set("slot:" + n.id, { dx: Math.cos(ph) * rad * rr, dy: y * rr, dz: Math.sin(ph) * rad * rr });
+      } else {
+        const rr = sp * 0.62 * Math.sqrt(i + 0.6), ph = i * 2.399963;
+        m.set("slot:" + n.id, { dx: Math.cos(ph) * rr, dy: Math.sin(ph) * rr, dz: 0 });
+      }
+    });
+  }
   return m;
 }
 
@@ -693,7 +720,7 @@ function placeLens() {
 }
 
 /* ---------- physics ---------- */
-const CHARGE = { core: 9000, realm: 7000, group: 6200, cat: 3000, note: 1500, lens: 800 };
+const CHARGE = { core: 9000, realm: 7000, group: 6200, cat: 3000, note: 2100, lens: 800 };
 function tick() {
   const N = G.nodes, a = G.alpha, L = G.layout, D3 = G.dim === 3;
   const pullCat = L === "cluster" ? 0.06 : L === "mixed" ? 0.016 : 0;
@@ -710,7 +737,7 @@ function tick() {
       if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; dz = D3 ? Math.random() - 0.5 : 0; d2 = 1; }
       const d = Math.sqrt(d2);
       let f = (p._q * q._q) / d2;
-      const minD = p.rr + q.rr + (p.kind !== "note" || q.kind !== "note" ? 30 : 14);
+      const minD = p.rr + q.rr + (p.kind !== "note" || q.kind !== "note" ? 34 : 24);
       if (d < minD) f += (minD - d) * 0.34;
       const ux = dx / d, uy = dy / d, uz = dz / d;
       p.fx -= ux * f; p.fy -= uy * f; p.fz -= uz * f;
@@ -726,7 +753,7 @@ function tick() {
     if (q.kind === "realm") { target = (D3 ? 260 : 190) * sp3 * GRP_PULL; k = 0.03; }
     else if (q.kind === "group") { target = (p.kind === "realm" ? (D3 ? 330 : 260) : 330) * sp3 * GRP_PULL; k = 0.02; }
     else if (q.kind === "cat") { target = 170 * sp3; k = 0.025; }
-    else if (p.kind === "cat") target = (60 + q.rr) * (D3 ? 1.35 : 1);
+    else if (p.kind === "cat") target = (85 + q.rr) * (D3 ? 1.35 : 1);
     else { target = (p.r + q.rr + 34) * (D3 ? 1.25 : 1); k = 0.05; }
     const f = (d - target) * k;
     const ux = dx / d, uy = dy / d, uz = dz / d;
@@ -749,7 +776,11 @@ function tick() {
     let an = null, pull = 0;
     if (n.kind === "group" || n.kind === "realm") { an = G.anchors.get(n.id); pull = pullGrp; }
     else if (n.kind === "cat") { an = G.anchors.get(n.id); pull = pullCat; }
-    else if (n.kind === "note") { an = G.anchors.get("cat:" + n.ck); pull = pullCat * 0.22; }
+    else if (n.kind === "note") {
+      an = G.anchors.get("cat:" + n.ck); pull = pullCat * 0.22;
+      const sl = an && G.anchors.get("slot:" + n.id);
+      if (sl) { an = { x: an.x + sl.dx, y: an.y + sl.dy, z: an.z + sl.dz }; pull = pullCat * 0.45; }
+    }
     if (an && pull) { n.fx += (an.x - n.x) * pull; n.fy += (an.y - n.y) * pull; n.fz += (an.z - n.z) * pull; }
     const cg = D3 ? 0.0008 : 0.0015;
     n.fx -= n.x * cg; n.fy -= n.y * cg; n.fz -= n.z * cg;
@@ -827,6 +858,8 @@ function unrot(xr, yr, z2) {
   return { x: x1 * cy + z1 * sy, y, z: -x1 * sy + z1 * cy };
 }
 function fitCamera(instant, only, kMax) {
+  // in focus, "fit" frames the opened topic, not the whole map (the rest is only a blurred backdrop then)
+  if (!only && G.pulled) { const P = G.pulled, fp = [P.root, ...P.members, ...P.posts].map(nodeData).filter(Boolean); if (fp.length) { only = fp; kMax = kMax || 3; } }
   const pts = only || [...G.nodes, ...G.posts];
   if (!pts.length || !G.W) return;
   setRot();
@@ -865,7 +898,7 @@ function descendantsOf(id) {
 function frameSelected() {
   const id = G.selected;
   const n = id && nodeData(id);
-  if (!n) { fitCamera(false); toast("Framed the whole network"); return; }
+  if (!n) { fitCamera(false); toast(G.pulled ? "Framed the opened topic" : "Framed the whole network"); return; }
   let pts;
   if (G.pulled && (G.pulled.root === id || G.pulled.members.includes(id))) pts = [nodeData(G.pulled.root), ...G.pulled.members.map(nodeData), ...G.pulled.posts.map(nodeData)];
   else if (n.kind === "post") pts = [n, G.byId.get(n.parentId)];
@@ -890,6 +923,9 @@ function zoomBy(f, cx = G.W / 2, cy = G.H / 2) {
   const c = G.cam;
   if (G.dim === 3 && !G.pulled) { const o = proj(0, 0, 0); cx = o.x; cy = o.y; }   // 3D: zoom toward the middle of the map (Capability Development in free / explode, the chart centre in pillars / grid)
   const nk = clamp(c.k * f, 0.04, G.dim === 3 ? 5 : 8);   // 3D: the dolly stops before flying through the middle
+  // 3D in focus: zoom on the opened topic, keeping it where it is on screen (the perspective would otherwise slide it away)
+  const pv = G.dim === 3 && G.pulled && nodeData(G.pulled.root);
+  if (pv) { const p0 = projT(pv.x, pv.y, pv.z); c.k = nk; const p1 = projT(pv.x, pv.y, pv.z); c.tx += p0.x - p1.x; c.ty += p0.y - p1.y; updateStatus(); kick(); return; }
   const r = nk / c.k;
   c.tx = (cx - G.W / 2) - ((cx - G.W / 2) - c.tx) * r;
   c.ty = (cy - G.H / 2) - ((cy - G.H / 2) - c.ty) * r;
@@ -966,7 +1002,9 @@ function render(t) {
   const step = reduceMotion ? 1 : dt / 520;
   let folding = false;
   for (const n of all) {
-    const target = keep && !keep.has(n.id) ? 1 : 0;
+    // nothing folds away any more: picking a node keeps every sphere where it is and just dims what is
+    // outside its neighbourhood (folding them into the node made the map look like it had vanished)
+    const target = 0;
     let c = n._c || 0;
     if (c !== target) { c = target > c ? Math.min(target, c + step) : Math.max(target, c - step); folding = true; }
     n._c = c;
@@ -1240,7 +1278,7 @@ function render(t) {
     const minR = isPost ? 1.6 : inGroup && inGroup.has(n.id) ? (n.kind === "note" ? (n.hub ? 8 : 6.5) : 9.5) : 3;
     const r = pop * Math.max(minR, dR(n) * p.s * (isPost && (n.free || hov) ? 1.6 : 1)) * (hov && !isPost ? 1.04 : 1);
     // during a search the rest of the map stays faintly visible underneath, so the search overlooks everything
-    const a0 = (vis ? 1 : bgLayer ? 0.5 : near && !inGroup ? (isPost ? 0.03 : 0.06) : lensView ? (isPost ? 0.18 : 0.32) : 0.15) * da * fade(n);
+    const a0 = (vis ? 1 : bgLayer ? 0.5 : near && !inGroup ? (isPost ? 0.07 : 0.24) : lensView ? (isPost ? 0.18 : 0.32) : 0.15) * da * fade(n);
     ctx.globalAlpha = a0;
     if (isPost) {
       const tileW = Math.min(64, n.free ? clamp(27 * p.s, 5, 96) : r * 3.2);
@@ -1652,7 +1690,10 @@ function onMove(e) {
       G.drag = null; G.cv.classList.remove("grabbing");
     }
   } else if (D.mode === "rotate") {
+    // turning in focus pivots on the opened topic, so it stays on screen instead of swinging away round the core
+    const pv = G.pulled && nodeData(G.pulled.root), p0 = pv ? projT(pv.x, pv.y, pv.z) : null;
     G.cam.yaw += dx * 0.006; G.cam.pitch = clamp(G.cam.pitch + dy * 0.006, -1.45, 1.45);
+    if (p0) { setRot(); const p1 = projT(pv.x, pv.y, pv.z); G.cam.tx += p0.x - p1.x; G.cam.ty += p0.y - p1.y; }
   } else { G.cam.tx += dx; G.cam.ty += dy; }
   kick();
 }
@@ -2829,7 +2870,7 @@ function setArrange(m) {
   { const prev = G.arrange; const nm = (x) => x[0].toUpperCase() + x.slice(1); histPush({ label: `Layout ${nm(prev)} → ${nm(m)}`, undo: () => setArrange(prev), redo: () => setArrange(m) }); }
   const reopen = G.pulled ? { root: G.pulled.root, depth: G.pullDepth } : null;
   releasePull(true);
-  if (reopen) setTimeout(() => { if (!G.pulled && G.arrange === m && nodeData(reopen.root)) { G.fitAfter = 0; G._back = true; togglePull(reopen.root); G._back = false; if (reopen.depth !== G.pullDepth) { G.pullDepth = reopen.depth; togglePull(reopen.root, true); } } }, reduceMotion ? 0 : 1050);
+  if (reopen) setTimeout(() => { if (!G.pulled && G.arrange === m && nodeData(reopen.root)) { G.fitAfter = 0; G._back = true; togglePull(reopen.root); G._back = false; if (reopen.depth !== G.pullDepth) { G.pullDepth = reopen.depth; togglePull(reopen.root, true); } setTimeout(() => { if (G.pulled && G.pulled.root === reopen.root) fitCamera(false); }, reduceMotion ? 0 : 950); } }, reduceMotion ? 0 : 1050);
   const prev = G.arrange;
   if (prev === "free") G.freePos = new Map(G.nodes.map((n) => [n.id, { x: n.x, y: n.y, z: n.z }]));
   G.arrange = m; store.set("arrange", m);
@@ -4574,7 +4615,7 @@ function syncControls() {
 function setDim(d) {
   if (G.dim === d) return;
   { const prev = G.dim; histPush({ label: `${prev}D → ${d}D`, undo: () => setDim(prev), redo: () => setDim(d) }); }
-  if (G.pulled) { setDimInFocus(d); return; }
+  if (G.pulled) { setDimInFocus(d); setTimeout(() => { if (G.pulled) fitCamera(false); }, reduceMotion ? 0 : 900); return; }
   releasePull(true);
   G.dim = d; store.set("dim", d);
   for (const n of G.nodes) { n.z = d === 3 ? (Math.random() - 0.5) * 200 : 0; if (n.kind !== "core" && n.kind !== "lens") n.pin = false; }
