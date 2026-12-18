@@ -1885,8 +1885,8 @@ function groupFor(root, depth = G.pullDepth) {
   if (posts.length) return { kind: "sources", members: [], posts };
   const nb = [...(G.adj.get(root.id) || [])].map((id) => G.byId.get(id)).filter((n) => n && n.kind === "note" && n.id !== root.tp).slice(0, 30);
   if (!nb.length) return null;
-  // a person's projects (or a project's people): sorted under their status / category, so the work reads as
-  // In Progress · Not Started · On Hold · Done & Archived instead of one loose ring
+  // a person's projects (or a project's people): sorted under their pillar / category, so the work reads as
+  // AI · Showpro · VP AI Hybrid · Future Tech instead of one loose ring
   const cats = new Set(nb.map((n) => n.ck));
   if (cats.size < 2) return { kind: "linked nodes", members: nb.slice(0, 18), posts: [] };
   const extra = new Map();
@@ -2179,7 +2179,7 @@ function togglePull(id, relayout) {
   renderFocusBar(); renderNetCtl();
   const count = members.length + posts.length;
   if (relayout) { updateStatus(); kick(); return count; }
-  if (g.kind === "projects by status") { const nP = g.members.filter((m) => m.kind === "note" && m.grp === "Projects" && !g.members.some((x) => x.tp === m.id)).length; toast(`Opened ${root.title}'s ${nP} projects, grouped by status. Shake again to send them back.`); updateStatus(); refreshPreview(); kick(); return count; }
+  if (g.kind === "projects by status") { const nP = g.members.filter((m) => m.kind === "note" && m.grp === "Projects" && !g.members.some((x) => x.tp === m.id)).length; toast(`Opened ${root.title}'s ${nP} projects, grouped by pillar. Shake again to send them back.`); updateStatus(); refreshPreview(); kick(); return count; }
   toast(g.kind === "relate" ? `Opened ${members.length} related topics and ${posts.length} posts. Drag the lens to move it all, shake again to send it back.` : `Opened ${members.length ? members.length + " " + g.kind : ""}${members.length && posts.length ? " and " : ""}${posts.length ? posts.length + " posts" : ""}. Shake again to send them back.`);
   updateStatus(); refreshPreview(); kick();
   return count;

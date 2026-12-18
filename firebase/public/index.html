@@ -1163,6 +1163,7 @@ const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const fmtDate = (ms) => { try { return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(new Date(ms)); } catch { return ""; } };
 function cats() { const c = st.meta && Array.isArray(st.meta.categories) ? st.meta.categories : null; return c && c.length ? c : DEFAULT_CATS; }
 function catById(id) { return id ? cats().find((c) => c.id === id) || null : null; }
+const PILLAR_RE = /^pil-/, STATUS_CATS = new Set(["proj-active", "proj-next", "proj-hold", "cmvs6ihmd"]);
 const catKey = (n) => (catById(n.cat) ? n.cat : "_none");
 const groupOf = (c) => (c && GROUPS.includes(c.group) ? c.group : "General");
 function catColor(id) { const c = catById(id); return c ? `var(--c${(c.color || 0) % NCOL})` : "var(--muted)"; }
@@ -1259,6 +1260,8 @@ async function putNote(n) {
   if (n.postNames && Object.keys(n.postNames).length) data.postNames = n.postNames;
   // dates used by the timeline: inception, deadline, next milestone, event day, status
   for (const k of ["date", "due", "milestone", "event", "status"]) if (n[k] != null && n[k] !== "") data[k] = n[k];
+  // filing a project under a pillar remembers the pillar; other categories keep any pillar it had
+  if (PILLAR_RE.test(data.cat)) data.pillar = data.cat; else if (n.pillar) data.pillar = n.pillar;
   const local = { id: n.id, author, ...data };
   histRecordData("note", n.id, hxClone(st.notes.get(n.id) || null), hxClone(local));
   if (!st.byAuthor.has(author)) st.byAuthor.set(author, new Map());
@@ -1288,10 +1291,15 @@ function rebuildNotes() {
   for (const [uid, notes] of st.byAuthor) for (const [id, n] of notes) m.set(id, { ...n, id, author: uid });
   const byTitle = new Map();
   for (const n of m.values()) { const t = squash(n.title).toLowerCase(); if (t && !byTitle.has(t)) byTitle.set(t, n.id); }
+  // projects are carved under the 2026 pillars: a project's "pillar" (a pil-* category) wins over the status
+  // category the Notion sync files it under, so the sync can keep writing status without undoing the pillars
+  for (const n of m.values()) if (n.pillar && PILLAR_RE.test(n.pillar) && catById(n.pillar) && (!n.cat || STATUS_CATS.has(n.cat))) n.cat = n.pillar;
   const children = new Map();
   for (const n of m.values()) {
     const mt = String(n.body || "").match(/^Part of \[\[([^\]\n]+)\]\]/m);
-    const pid = mt ? byTitle.get(squash(mt[1]).toLowerCase()) : null;
+    let pid = mt ? byTitle.get(squash(mt[1]).toLowerCase()) : null;
+    // a project on a pillar sits in its pillar, not under a status hub such as "Done & Archived"
+    if (pid && PILLAR_RE.test(n.cat || "") && m.get(pid) && m.get(pid).cat !== n.cat) pid = null;
     n.parent = pid && pid !== n.id ? pid : null;
     if (n.parent) { if (!children.has(n.parent)) children.set(n.parent, []); children.get(n.parent).push(n.id); }
   }
@@ -3217,8 +3225,8 @@ function groupFor(root, depth = G.pullDepth) {
   if (posts.length) return { kind: "sources", members: [], posts };
   const nb = [...(G.adj.get(root.id) || [])].map((id) => G.byId.get(id)).filter((n) => n && n.kind === "note" && n.id !== root.tp).slice(0, 30);
   if (!nb.length) return null;
-  // a person's projects (or a project's people): sorted under their status / category, so the work reads as
-  // In Progress · Not Started · On Hold · Done & Archived instead of one loose ring
+  // a person's projects (or a project's people): sorted under their pillar / category, so the work reads as
+  // AI · Showpro · VP AI Hybrid · Future Tech instead of one loose ring
   const cats = new Set(nb.map((n) => n.ck));
   if (cats.size < 2) return { kind: "linked nodes", members: nb.slice(0, 18), posts: [] };
   const extra = new Map();
@@ -3511,7 +3519,7 @@ function togglePull(id, relayout) {
   renderFocusBar(); renderNetCtl();
   const count = members.length + posts.length;
   if (relayout) { updateStatus(); kick(); return count; }
-  if (g.kind === "projects by status") { const nP = g.members.filter((m) => m.kind === "note" && m.grp === "Projects" && !g.members.some((x) => x.tp === m.id)).length; toast(`Opened ${root.title}'s ${nP} projects, grouped by status. Shake again to send them back.`); updateStatus(); refreshPreview(); kick(); return count; }
+  if (g.kind === "projects by status") { const nP = g.members.filter((m) => m.kind === "note" && m.grp === "Projects" && !g.members.some((x) => x.tp === m.id)).length; toast(`Opened ${root.title}'s ${nP} projects, grouped by pillar. Shake again to send them back.`); updateStatus(); refreshPreview(); kick(); return count; }
   toast(g.kind === "relate" ? `Opened ${members.length} related topics and ${posts.length} posts. Drag the lens to move it all, shake again to send it back.` : `Opened ${members.length ? members.length + " " + g.kind : ""}${members.length && posts.length ? " and " : ""}${posts.length ? posts.length + " posts" : ""}. Shake again to send them back.`);
   updateStatus(); refreshPreview(); kick();
   return count;
